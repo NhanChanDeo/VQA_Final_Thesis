@@ -348,6 +348,262 @@ STAGE_TIMINGS = globals().get("STAGE_TIMINGS", {})
 STAGE_TIMINGS["sync_sec"] = round(time.perf_counter() - _t0, 2)
 """
 
+_TRAIN_SYNC_SHARED_TAIL = """# 5C. Resolve Google Drive backup dir safely (even if Cell 5 is run independently)
+_gdrive_dir = globals().get("GDRIVE_BACKUP_DIR")
+if not _gdrive_dir and Path("/content/drive/MyDrive").exists():
+    _default_drive = Path("/content/drive/MyDrive/CrossVQA_Checkpoints/ALT_THREE_SPLITS")
+    _default_drive.mkdir(parents=True, exist_ok=True)
+    _gdrive_dir = str(_default_drive)
+
+# Mirror lightweight logs/plots to Google Drive (excluding heavy checkpoints/)
+if _gdrive_dir:
+    drive_runs = Path(_gdrive_dir) / "runs_logs"
+    drive_runs.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(
+        "TRAIN/ALT_THREE_SPLITS/runs",
+        drive_runs,
+        dirs_exist_ok=True,
+        ignore=shutil.ignore_patterns("checkpoints", "*.safetensors", "*.pt", "*.pth", "*.bin", "*.ckpt"),
+    )
+    print(f"Mirrored lightweight run logs to {drive_runs} (checkpoints excluded)")
+
+# 5D. Optional unattended GitHub push for lightweight JSON/YAML/JSONL/PNG run artifacts
+PUSH_LOGS_TO_GITHUB = True  # Set True when ready to commit logs from Colab
+if PUSH_LOGS_TO_GITHUB:
+    status = subprocess.run(
+        ["git", "status", "--porcelain", "TRAIN/ALT_THREE_SPLITS/runs/"],
+        capture_output=True, text=True, check=True,
+    ).stdout.strip()
+    if status:
+        subprocess.run(["git", "add", "TRAIN/ALT_THREE_SPLITS/runs/"], check=True)
+        subprocess.run(
+            ["git", "commit", "-m", _commit_msg],
+            check=False,
+        )
+
+    gh_token = os.environ.get("GH_TOKEN")
+    if gh_token:
+        remote_url = f"https://{gh_token}@github.com/NhanChanDeo/VQA_Final_Thesis.git"
+        subprocess.run(["git", "fetch", remote_url, "main"], check=True)
+        ahead = int(subprocess.run(
+            ["git", "rev-list", "--count", "FETCH_HEAD..HEAD"],
+            capture_output=True, text=True, check=True,
+        ).stdout.strip() or "0")
+        if ahead > 0:
+            subprocess.run(["git", "rebase", "--autostash", "FETCH_HEAD"], check=True)
+            subprocess.run(["git", "push", remote_url, "HEAD:main"], check=True)
+            print("Synced lightweight logs to origin/main.")
+        else:
+            print("No new run artifacts to push.")
+    elif status:
+        print("GH_TOKEN not set in environment/Colab Secrets; skipped git push (committed locally).")
+    else:
+        print("No new run artifacts to commit.")
+
+STAGE_TIMINGS = globals().get("STAGE_TIMINGS", {})
+STAGE_TIMINGS["sync_sec"] = round(time.perf_counter() - _t0, 2)
+"""
+
+
+def _make_train_inspect_sync_cell(default_exp: str = "B1") -> str:
+    head = """# ==============================================================================
+# 5. INSPECT __EXP_TITLE__ RESULTS & UNATTENDED SYNC (DRIVE + OPTIONAL GITHUB)
+# ==============================================================================
+import json
+import os
+import shutil
+import subprocess
+import time
+from pathlib import Path
+import yaml
+
+_t0 = time.perf_counter()
+
+_exp = globals().get("EXP", "__DEFAULT_EXP__")
+_model = globals().get("MODEL_KEY", "smolvlm_500m")
+_seed = int(globals().get("SEED", 42))
+_ocr_tag = "_ocr" if globals().get("INCLUDE_OCR", False) else ""
+_align_type = globals().get("ALIGN_TYPE", "mmd")
+_align_tag = f"_{_align_type}" if (_exp in ("M2", "M3") and _align_type == "infonce") else ""
+_folder_map = {
+    "B1": "B1_target_only",
+    "B2": "B2_source_only",
+    "B3": "B3_joint",
+    "B4": "B4_seq_doc2text",
+    "B5": "B5_seq_text2doc",
+    "M1": "M1_dual_lora",
+    "M2": "M2_dual_lora_align",
+    "M3": "M3_curriculum",
+}
+_exp_folder = _folder_map[_exp] + _align_tag + _ocr_tag
+
+_cfg = yaml.safe_load(Path("TRAIN/ALT_THREE_SPLITS/configs/baselines_B1_B5.yaml").read_text(encoding="utf-8"))
+_ns = (_cfg.get("checkpoints", {}).get("checkpoint_namespace") or "").strip().strip("/")
+_base_dir = Path(_cfg["runs_root"]) / _model / _ns if _ns else Path(_cfg["runs_root"]) / _model
+run_dir = _base_dir / _exp_folder / f"seed_{_seed}"
+_commit_msg = f"chore(runs): sync {_exp} ({_model}, seed {_seed}) training logs"
+print(f"Inspecting run directory: {run_dir}")
+
+# 5A. Training log summary & inline loss curve
+train_log_p = run_dir / "train_log.jsonl"
+if train_log_p.exists():
+    rows = [json.loads(line) for line in train_log_p.read_text(encoding="utf-8").splitlines() if line.strip()]
+    if rows:
+        last = rows[-1]
+        print(
+            f"train_log.jsonl: {len(rows)} steps logged | "
+            f"latest epoch={last.get('epoch')} step={last.get('opt_step')} "
+            f"loss={last.get('loss_total', float('nan')):.4f} "
+            f"lr={last.get('lr', 0.0):.2e} mem={last.get('gpu_mem_gb', 0.0):.2f} GB"
+        )
+        try:
+            import matplotlib.pyplot as plt
+
+            xs = [r.get("opt_step", i + 1) for i, r in enumerate(rows)]
+            ys = [r.get("loss_total", float("nan")) for r in rows]
+            fig, ax = plt.subplots(figsize=(8, 3.2))
+            ax.plot(xs, ys, linewidth=0.9, alpha=0.45 if len(rows) >= 25 else 0.9, label="loss_total")
+            if len(rows) >= 25:
+                ma = [sum(ys[max(0, i - 24):i + 1]) / len(ys[max(0, i - 24):i + 1]) for i in range(len(ys))]
+                ax.plot(xs, ma, linewidth=1.8, label="loss_total (25-step MA)")
+            ax.set_title(f"{_exp} ({_model}, seed={_seed}) Training Loss")
+            ax.set_xlabel("Optimizer Step")
+            ax.set_ylabel("Loss")
+            ax.grid(True, alpha=0.3)
+            ax.legend()
+            plt.tight_layout()
+            plt.show()
+        except Exception:
+            pass
+else:
+    print("train_log.jsonl not found yet.")
+
+# 5B. Validation metrics (with Delta vs Z0, TG vs B1, FR vs B2) & run card
+def _load_val(path_p: Path):
+    if not path_p.exists():
+        return None
+    raw = json.loads(path_p.read_text(encoding="utf-8"))
+    return raw.get("splits", {}).get("validation", raw)
+
+val_p = run_dir / "val_metrics.json"
+cur_val = _load_val(val_p)
+if cur_val is not None:
+    print("=== val_metrics.json ===")
+    print(json.dumps(cur_val, indent=2))
+    z0_val = _load_val(Path(_cfg["runs_root"]) / _model / f"Z0{_ocr_tag}" / "val_metrics.json")
+    if z0_val is not None:
+        print("=== Delta vs Z0 (validation) ===")
+        for k in ("docvqa_anls", "textvqa_vqa_accuracy", "harmonic_mean"):
+            if k in cur_val and k in z0_val:
+                print(f"  {k}: {cur_val[k]:.4f} (Z0: {z0_val[k]:.4f}, delta: {cur_val[k] - z0_val[k]:+.4f})")
+    b1_val = _load_val(_base_dir / f"B1_target_only{_ocr_tag}" / f"seed_{_seed}" / "val_metrics.json")
+    if _exp != "B1" and b1_val is not None and "textvqa_vqa_accuracy" in cur_val and "textvqa_vqa_accuracy" in b1_val:
+        tg = cur_val["textvqa_vqa_accuracy"] - b1_val["textvqa_vqa_accuracy"]
+        print(f"  TG vs B1 (textvqa_vqa_accuracy): {tg:+.4f} ({cur_val['textvqa_vqa_accuracy']:.4f} vs {b1_val['textvqa_vqa_accuracy']:.4f})")
+    b2_val = _load_val(_base_dir / f"B2_source_only{_ocr_tag}" / f"seed_{_seed}" / "val_metrics.json")
+    if _exp != "B2" and b2_val is not None and "docvqa_anls" in cur_val and "docvqa_anls" in b2_val:
+        fr = b2_val["docvqa_anls"] - cur_val["docvqa_anls"]
+        print(f"  FR vs B2 (docvqa_anls): {fr:+.4f} ({b2_val['docvqa_anls']:.4f} -> {cur_val['docvqa_anls']:.4f}; positive = forgetting)")
+else:
+    print("val_metrics.json not found yet (run may have paused before epoch-end eval).")
+
+card_p = run_dir / "run_card.yaml"
+if card_p.exists():
+    print("=== run_card.yaml ===")
+    print(card_p.read_text(encoding="utf-8")[:1500])
+
+ckpt_dir = run_dir / "checkpoints"
+if ckpt_dir.exists():
+    ckpts = sorted(p.name for p in ckpt_dir.iterdir() if p.is_dir())
+    print(f"Local checkpoints in {ckpt_dir}: {ckpts}")
+
+"""
+    return head.replace("__DEFAULT_EXP__", default_exp).replace("__EXP_TITLE__", default_exp) + _TRAIN_SYNC_SHARED_TAIL
+
+
+def _make_fewshot_inspect_sync_cell() -> str:
+    head = """# ==============================================================================
+# 5. INSPECT FEW-SHOT SCALING MATRIX & UNATTENDED SYNC (DRIVE + OPTIONAL GITHUB)
+# ==============================================================================
+import json
+import os
+import shutil
+import subprocess
+import time
+from pathlib import Path
+import yaml
+
+_t0 = time.perf_counter()
+
+_model = globals().get("MODEL_KEY", "smolvlm_500m")
+_seed = int(globals().get("SEED", 42))
+_fractions = list(globals().get("FRACTIONS", [1, 5, 10, 25]))
+_methods = list(globals().get("METHODS", ["B1", "B4"]))
+_cfg = yaml.safe_load(Path("TRAIN/ALT_THREE_SPLITS/configs/baselines_B1_B5.yaml").read_text(encoding="utf-8"))
+_ns = (_cfg.get("checkpoints", {}).get("checkpoint_namespace") or "").strip().strip("/")
+_base_dir = Path(_cfg["runs_root"]) / _model / _ns if _ns else Path(_cfg["runs_root"]) / _model
+_commit_msg = f"chore(runs): sync few-shot matrix ({_model}, seed {_seed}) training logs"
+
+# 5A. Inspect completed few-shot runs & build validation scaling curve
+_rows = []
+for _pct in _fractions:
+    for _m in _methods:
+        _rdir = _base_dir / "few_shot" / f"{_m}_pct_{int(_pct):02d}" / f"seed_{_seed}"
+        _vp = _rdir / "val_metrics.json"
+        if _vp.exists():
+            _vd = json.loads(_vp.read_text(encoding="utf-8"))
+            _vd = _vd.get("splits", {}).get("validation", _vd)
+            _rows.append((_m, int(_pct), _vd))
+            print(
+                f"{_m} ({_pct:>2}%): docvqa_anls={_vd.get('docvqa_anls', 0.0):.4f} | "
+                f"textvqa_acc={_vd.get('textvqa_vqa_accuracy', 0.0):.4f} | "
+                f"hm={_vd.get('harmonic_mean', 0.0):.4f}"
+            )
+        else:
+            print(f"{_m} ({_pct:>2}%): val_metrics.json not found yet.")
+
+if _rows:
+    try:
+        import matplotlib.pyplot as plt
+
+        fig, ax = plt.subplots(figsize=(7.5, 3.6))
+        for _m in _methods:
+            _pts = sorted([(p, d.get("textvqa_vqa_accuracy", 0.0)) for m, p, d in _rows if m == _m])
+            if _pts:
+                ax.plot([p[0] for p in _pts], [100.0 * p[1] for p in _pts], marker="o", linewidth=1.8, label=_m)
+        ax.set_xscale("log")
+        ax.set_xticks(_fractions)
+        ax.get_xaxis().set_major_formatter(plt.ScalarFormatter())
+        ax.set_title(f"Few-Shot Target Adaptation ({_model}, seed={_seed}, validation)")
+        ax.set_xlabel("TextVQA Target Fraction (%)")
+        ax.set_ylabel("TextVQA VQA-Accuracy (%)")
+        ax.grid(True, alpha=0.3)
+        ax.legend()
+        plt.tight_layout()
+        plt.show()
+    except Exception:
+        pass
+
+"""
+    return head + _TRAIN_SYNC_SHARED_TAIL
+
+
+def _make_sync_cell_for_spec(spec: Dict) -> str:
+    fname = spec["filename"]
+    if fname.startswith("00_Z0"):
+        return CELL_SYNC_LOGS
+    if fname.startswith("05_FewShot"):
+        return _make_fewshot_inspect_sync_cell()
+    if fname.startswith("02_B3"):
+        return _make_train_inspect_sync_cell("B3")
+    if fname.startswith("03_B5"):
+        return _make_train_inspect_sync_cell("B5")
+    if fname.startswith("03_B4"):
+        return _make_train_inspect_sync_cell("B4")
+    if fname.startswith("04_M1"):
+        return _make_train_inspect_sync_cell("M2")
+    return _make_train_inspect_sync_cell("B1")
+
 CELL_AUTO_DISCONNECT = """# ==============================================================================
 # 6. COMPUTE ECONOMY SUMMARY & SAFE DELAYED AUTO-DISCONNECT (300s)
 # ==============================================================================
@@ -851,7 +1107,7 @@ def build_notebook(spec: Dict) -> Dict:
                 )
             ),
             _code_cell(spec["run_code"]),
-            _code_cell(CELL_SYNC_LOGS),
+            _code_cell(_make_sync_cell_for_spec(spec)),
             _code_cell(CELL_AUTO_DISCONNECT),
         ],
     }
