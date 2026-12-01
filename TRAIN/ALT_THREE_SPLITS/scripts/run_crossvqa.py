@@ -242,6 +242,7 @@ def main() -> None:
             lambda_gate=lambda_gate,
             checkpoint_manager=stage1_mgr,
         )
+        stage1_fingerprint = {**base_fingerprint, "exp": "M_stage1_doc"}
         s1_trainer.fit(
             train_dataset=doc_train,
             epochs=int(method_cfg.get("stage1_doc_epochs", 1)),
@@ -252,7 +253,7 @@ def main() -> None:
             seed=args.seed,
             resume_from=s1_resume_dir,
             stage_name="stage1_doc",
-            config_fingerprint=base_fingerprint,
+            config_fingerprint=stage1_fingerprint,
             save_optimizer_state=not args.no_save_optimizer_state,
             allow_mismatched_resume=args.allow_mismatched_resume,
             group_by_resolution=args.group_by_resolution,
@@ -389,7 +390,10 @@ def main() -> None:
             "elapsed_sec": summary["elapsed_sec"],
         },
     }
-    save_run_card(str(run_rel), card_cfg, summary["best_metrics"], extra_meta={"resumed_from": final_resume})
+    if summary.get("skipped_already_completed") and (run_rel / "run_card.yaml").exists():
+        print(f"\n[{args.exp}] Stage already completed; preserving existing run_card.yaml in {run_rel}")
+    else:
+        save_run_card(str(run_rel), card_cfg, summary["best_metrics"], extra_meta={"resumed_from": final_resume})
     print(f"\nCompleted {args.exp} ({args.model}, seed={args.seed}). Artifacts saved to {run_rel}")
 
 
