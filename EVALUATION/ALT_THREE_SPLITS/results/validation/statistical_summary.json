@@ -1,0 +1,699 @@
+{
+  "model": "smolvlm_500m",
+  "namespace": "ebs64_v2",
+  "fallback_namespaces": [
+    "ebs64",
+    "default"
+  ],
+  "aliases": {},
+  "seed": 42,
+  "eval_split": "validation",
+  "n_bootstrap": 1000,
+  "n_permutations": 2000,
+  "cluster_bootstrap_enabled": true,
+  "resolution_log": [
+    {
+      "exp": "Z0",
+      "few_shot_pct": 100,
+      "resolved_spec": "Z0",
+      "alias_applied": false,
+      "source_namespace": "ebs64_v2",
+      "used_fallback": false,
+      "status": "loaded",
+      "run_dir": "TRAIN\\ALT_THREE_SPLITS\\runs\\smolvlm_500m\\Z0"
+    },
+    {
+      "exp": "B1",
+      "few_shot_pct": 100,
+      "resolved_spec": "B1",
+      "alias_applied": false,
+      "source_namespace": "ebs64_v2",
+      "used_fallback": false,
+      "status": "loaded",
+      "run_dir": "TRAIN\\ALT_THREE_SPLITS\\runs\\smolvlm_500m\\ebs64_v2\\B1_target_only\\seed_42"
+    },
+    {
+      "exp": "B2",
+      "few_shot_pct": 100,
+      "resolved_spec": "B2",
+      "alias_applied": false,
+      "source_namespace": "ebs64_v2",
+      "used_fallback": false,
+      "status": "loaded",
+      "run_dir": "TRAIN\\ALT_THREE_SPLITS\\runs\\smolvlm_500m\\ebs64_v2\\B2_source_only\\seed_42"
+    },
+    {
+      "exp": "B3",
+      "few_shot_pct": 100,
+      "resolved_spec": "B3",
+      "alias_applied": false,
+      "source_namespace": "ebs64_v2",
+      "used_fallback": false,
+      "status": "loaded",
+      "run_dir": "TRAIN\\ALT_THREE_SPLITS\\runs\\smolvlm_500m\\ebs64_v2\\B3_joint\\seed_42"
+    },
+    {
+      "exp": "B4",
+      "few_shot_pct": 100,
+      "resolved_spec": "B4",
+      "alias_applied": false,
+      "source_namespace": "ebs64_v2",
+      "used_fallback": false,
+      "status": "loaded",
+      "run_dir": "TRAIN\\ALT_THREE_SPLITS\\runs\\smolvlm_500m\\ebs64_v2\\B4_seq_doc2text\\seed_42"
+    },
+    {
+      "exp": "B5",
+      "few_shot_pct": 100,
+      "resolved_spec": "B5",
+      "alias_applied": false,
+      "source_namespace": "ebs64_v2",
+      "used_fallback": false,
+      "status": "loaded",
+      "run_dir": "TRAIN\\ALT_THREE_SPLITS\\runs\\smolvlm_500m\\ebs64_v2\\B5_seq_text2doc\\seed_42"
+    },
+    {
+      "exp": "M1",
+      "few_shot_pct": 100,
+      "resolved_spec": "M1",
+      "alias_applied": false,
+      "source_namespace": "ebs64_v2",
+      "used_fallback": false,
+      "status": "missing",
+      "run_dir": "None"
+    },
+    {
+      "exp": "M2",
+      "few_shot_pct": 100,
+      "resolved_spec": "M2",
+      "alias_applied": false,
+      "source_namespace": "ebs64_v2",
+      "used_fallback": false,
+      "status": "missing",
+      "run_dir": "None"
+    },
+    {
+      "exp": "M3",
+      "few_shot_pct": 100,
+      "resolved_spec": "M3",
+      "alias_applied": false,
+      "source_namespace": "ebs64_v2",
+      "used_fallback": false,
+      "status": "missing",
+      "run_dir": "None"
+    },
+    {
+      "exp": "B1",
+      "few_shot_pct": 1,
+      "resolved_spec": "B1",
+      "alias_applied": false,
+      "source_namespace": "ebs64_v2",
+      "used_fallback": false,
+      "status": "missing",
+      "run_dir": "None"
+    },
+    {
+      "exp": "B1",
+      "few_shot_pct": 5,
+      "resolved_spec": "B1",
+      "alias_applied": false,
+      "source_namespace": "ebs64_v2",
+      "used_fallback": false,
+      "status": "missing",
+      "run_dir": "None"
+    },
+    {
+      "exp": "B1",
+      "few_shot_pct": 10,
+      "resolved_spec": "B1",
+      "alias_applied": false,
+      "source_namespace": "ebs64_v2",
+      "used_fallback": false,
+      "status": "missing",
+      "run_dir": "None"
+    },
+    {
+      "exp": "B1",
+      "few_shot_pct": 25,
+      "resolved_spec": "B1",
+      "alias_applied": false,
+      "source_namespace": "ebs64_v2",
+      "used_fallback": false,
+      "status": "missing",
+      "run_dir": "None"
+    },
+    {
+      "exp": "B4",
+      "few_shot_pct": 1,
+      "resolved_spec": "B4",
+      "alias_applied": false,
+      "source_namespace": "ebs64_v2",
+      "used_fallback": false,
+      "status": "missing",
+      "run_dir": "None"
+    },
+    {
+      "exp": "B4",
+      "few_shot_pct": 5,
+      "resolved_spec": "B4",
+      "alias_applied": false,
+      "source_namespace": "ebs64_v2",
+      "used_fallback": false,
+      "status": "missing",
+      "run_dir": "None"
+    },
+    {
+      "exp": "B4",
+      "few_shot_pct": 10,
+      "resolved_spec": "B4",
+      "alias_applied": false,
+      "source_namespace": "ebs64_v2",
+      "used_fallback": false,
+      "status": "missing",
+      "run_dir": "None"
+    },
+    {
+      "exp": "B4",
+      "few_shot_pct": 25,
+      "resolved_spec": "B4",
+      "alias_applied": false,
+      "source_namespace": "ebs64_v2",
+      "used_fallback": false,
+      "status": "missing",
+      "run_dir": "None"
+    }
+  ],
+  "main_results": [
+    {
+      "label": "Z0",
+      "exp": "Z0",
+      "resolved_spec": "Z0",
+      "alias_applied": false,
+      "source_namespace": "ebs64_v2",
+      "used_fallback": false,
+      "few_shot_pct": 100,
+      "run_dir": "TRAIN\\ALT_THREE_SPLITS\\runs\\smolvlm_500m\\Z0",
+      "docvqa_anls": {
+        "mean": 0.005939,
+        "ci_low": 0.003636,
+        "ci_high": 0.00816,
+        "half_width": 0.002262,
+        "n": 3141,
+        "cluster_ci_low": 0.003622,
+        "cluster_ci_high": 0.008713,
+        "cluster_half_width": 0.002545,
+        "n_clusters": 421,
+        "mean_cluster_size": 7.4608
+      },
+      "docvqa_vqa_accuracy": {
+        "mean": 0.000424,
+        "ci_low": 0.0,
+        "ci_high": 0.000955,
+        "half_width": 0.000478,
+        "n": 3141
+      },
+      "textvqa_anls": {
+        "mean": 0.268876,
+        "ci_low": 0.253487,
+        "ci_high": 0.284744,
+        "half_width": 0.015629,
+        "n": 2860
+      },
+      "textvqa_vqa_accuracy": {
+        "mean": 0.19627,
+        "ci_low": 0.182631,
+        "ci_high": 0.209446,
+        "half_width": 0.013408,
+        "n": 2860,
+        "cluster_ci_low": 0.181383,
+        "cluster_ci_high": 0.21025,
+        "cluster_half_width": 0.014434,
+        "n_clusters": 1775,
+        "mean_cluster_size": 1.6113
+      },
+      "harmonic_mean": 0.011529,
+      "tg_vs_b1": {
+        "delta": -0.344406,
+        "p_value": 0.0005,
+        "n": 2860,
+        "wins_a": 117,
+        "ties": 1556,
+        "wins_b": 1187,
+        "tg_point": -0.344406
+      },
+      "fr_vs_b2": {
+        "delta": 0.652541,
+        "p_value": 0.0005,
+        "n": 3141,
+        "wins_a": 2193,
+        "ties": 934,
+        "wins_b": 14,
+        "fr_point": 0.652542
+      }
+    },
+    {
+      "label": "B1",
+      "exp": "B1",
+      "resolved_spec": "B1",
+      "alias_applied": false,
+      "source_namespace": "ebs64_v2",
+      "used_fallback": false,
+      "few_shot_pct": 100,
+      "run_dir": "TRAIN\\ALT_THREE_SPLITS\\runs\\smolvlm_500m\\ebs64_v2\\B1_target_only\\seed_42",
+      "docvqa_anls": {
+        "mean": 0.441854,
+        "ci_low": 0.425527,
+        "ci_high": 0.457301,
+        "half_width": 0.015887,
+        "n": 3141,
+        "cluster_ci_low": 0.418591,
+        "cluster_ci_high": 0.464314,
+        "cluster_half_width": 0.022861,
+        "n_clusters": 421,
+        "mean_cluster_size": 7.4608
+      },
+      "docvqa_vqa_accuracy": {
+        "mean": 0.125119,
+        "ci_low": 0.118327,
+        "ci_high": 0.132336,
+        "half_width": 0.007004,
+        "n": 3141
+      },
+      "textvqa_anls": {
+        "mean": 0.702392,
+        "ci_low": 0.687145,
+        "ci_high": 0.717927,
+        "half_width": 0.015391,
+        "n": 2860
+      },
+      "textvqa_vqa_accuracy": {
+        "mean": 0.540676,
+        "ci_low": 0.522844,
+        "ci_high": 0.558281,
+        "half_width": 0.017719,
+        "n": 2860,
+        "cluster_ci_low": 0.52136,
+        "cluster_ci_high": 0.558268,
+        "cluster_half_width": 0.018454,
+        "n_clusters": 1775,
+        "mean_cluster_size": 1.6113
+      },
+      "harmonic_mean": 0.486295,
+      "fr_vs_b2": {
+        "delta": 0.216627,
+        "p_value": 0.0005,
+        "n": 3141,
+        "wins_a": 1162,
+        "ties": 1682,
+        "wins_b": 297,
+        "fr_point": 0.216627
+      }
+    },
+    {
+      "label": "B2",
+      "exp": "B2",
+      "resolved_spec": "B2",
+      "alias_applied": false,
+      "source_namespace": "ebs64_v2",
+      "used_fallback": false,
+      "few_shot_pct": 100,
+      "run_dir": "TRAIN\\ALT_THREE_SPLITS\\runs\\smolvlm_500m\\ebs64_v2\\B2_source_only\\seed_42",
+      "docvqa_anls": {
+        "mean": 0.658481,
+        "ci_low": 0.643101,
+        "ci_high": 0.674144,
+        "half_width": 0.015522,
+        "n": 3141,
+        "cluster_ci_low": 0.63278,
+        "cluster_ci_high": 0.685144,
+        "cluster_half_width": 0.026182,
+        "n_clusters": 421,
+        "mean_cluster_size": 7.4608
+      },
+      "docvqa_vqa_accuracy": {
+        "mean": 0.211822,
+        "ci_low": 0.203863,
+        "ci_high": 0.219994,
+        "half_width": 0.008065,
+        "n": 3141
+      },
+      "textvqa_anls": {
+        "mean": 0.545861,
+        "ci_low": 0.528614,
+        "ci_high": 0.563421,
+        "half_width": 0.017403,
+        "n": 2860
+      },
+      "textvqa_vqa_accuracy": {
+        "mean": 0.381702,
+        "ci_low": 0.363514,
+        "ci_high": 0.39942,
+        "half_width": 0.017953,
+        "n": 2860,
+        "cluster_ci_low": 0.363241,
+        "cluster_ci_high": 0.398538,
+        "cluster_half_width": 0.017648,
+        "n_clusters": 1775,
+        "mean_cluster_size": 1.6113
+      },
+      "harmonic_mean": 0.483268,
+      "tg_vs_b1": {
+        "delta": -0.158974,
+        "p_value": 0.0005,
+        "n": 2860,
+        "wins_a": 202,
+        "ties": 1952,
+        "wins_b": 706,
+        "tg_point": -0.158974
+      }
+    },
+    {
+      "label": "B3",
+      "exp": "B3",
+      "resolved_spec": "B3",
+      "alias_applied": false,
+      "source_namespace": "ebs64_v2",
+      "used_fallback": false,
+      "few_shot_pct": 100,
+      "run_dir": "TRAIN\\ALT_THREE_SPLITS\\runs\\smolvlm_500m\\ebs64_v2\\B3_joint\\seed_42",
+      "docvqa_anls": {
+        "mean": 0.618666,
+        "ci_low": 0.602262,
+        "ci_high": 0.634348,
+        "half_width": 0.016043,
+        "n": 3141,
+        "cluster_ci_low": 0.591809,
+        "cluster_ci_high": 0.646032,
+        "cluster_half_width": 0.027111,
+        "n_clusters": 421,
+        "mean_cluster_size": 7.4608
+      },
+      "docvqa_vqa_accuracy": {
+        "mean": 0.192932,
+        "ci_low": 0.184867,
+        "ci_high": 0.20121,
+        "half_width": 0.008171,
+        "n": 3141
+      },
+      "textvqa_anls": {
+        "mean": 0.689439,
+        "ci_low": 0.673319,
+        "ci_high": 0.706484,
+        "half_width": 0.016582,
+        "n": 2860
+      },
+      "textvqa_vqa_accuracy": {
+        "mean": 0.532284,
+        "ci_low": 0.514685,
+        "ci_high": 0.550355,
+        "half_width": 0.017835,
+        "n": 2860,
+        "cluster_ci_low": 0.513475,
+        "cluster_ci_high": 0.550773,
+        "cluster_half_width": 0.018649,
+        "n_clusters": 1775,
+        "mean_cluster_size": 1.6113
+      },
+      "harmonic_mean": 0.572233,
+      "tg_vs_b1": {
+        "delta": -0.008392,
+        "p_value": 0.212394,
+        "n": 2860,
+        "wins_a": 229,
+        "ties": 2373,
+        "wins_b": 258,
+        "tg_point": -0.008392
+      },
+      "fr_vs_b2": {
+        "delta": 0.039814,
+        "p_value": 0.0005,
+        "n": 3141,
+        "wins_a": 541,
+        "ties": 2245,
+        "wins_b": 355,
+        "fr_point": 0.039815
+      }
+    },
+    {
+      "label": "B4",
+      "exp": "B4",
+      "resolved_spec": "B4",
+      "alias_applied": false,
+      "source_namespace": "ebs64_v2",
+      "used_fallback": false,
+      "few_shot_pct": 100,
+      "run_dir": "TRAIN\\ALT_THREE_SPLITS\\runs\\smolvlm_500m\\ebs64_v2\\B4_seq_doc2text\\seed_42",
+      "docvqa_anls": {
+        "mean": 0.572622,
+        "ci_low": 0.557113,
+        "ci_high": 0.588089,
+        "half_width": 0.015488,
+        "n": 3141,
+        "cluster_ci_low": 0.547505,
+        "cluster_ci_high": 0.597829,
+        "cluster_half_width": 0.025162,
+        "n_clusters": 421,
+        "mean_cluster_size": 7.4608
+      },
+      "docvqa_vqa_accuracy": {
+        "mean": 0.172026,
+        "ci_low": 0.164916,
+        "ci_high": 0.179563,
+        "half_width": 0.007324,
+        "n": 3141
+      },
+      "textvqa_anls": {
+        "mean": 0.738734,
+        "ci_low": 0.723585,
+        "ci_high": 0.753084,
+        "half_width": 0.014749,
+        "n": 2860
+      },
+      "textvqa_vqa_accuracy": {
+        "mean": 0.587646,
+        "ci_low": 0.569927,
+        "ci_high": 0.604665,
+        "half_width": 0.017369,
+        "n": 2860,
+        "cluster_ci_low": 0.570433,
+        "cluster_ci_high": 0.606253,
+        "cluster_half_width": 0.01791,
+        "n_clusters": 1775,
+        "mean_cluster_size": 1.6113
+      },
+      "harmonic_mean": 0.580037,
+      "tg_vs_b1": {
+        "delta": 0.04697,
+        "p_value": 0.0005,
+        "n": 2860,
+        "wins_a": 326,
+        "ties": 2350,
+        "wins_b": 184,
+        "tg_point": 0.04697
+      },
+      "fr_vs_b2": {
+        "delta": 0.085858,
+        "p_value": 0.0005,
+        "n": 3141,
+        "wins_a": 781,
+        "ties": 1966,
+        "wins_b": 394,
+        "fr_point": 0.085859
+      }
+    },
+    {
+      "label": "B5",
+      "exp": "B5",
+      "resolved_spec": "B5",
+      "alias_applied": false,
+      "source_namespace": "ebs64_v2",
+      "used_fallback": false,
+      "few_shot_pct": 100,
+      "run_dir": "TRAIN\\ALT_THREE_SPLITS\\runs\\smolvlm_500m\\ebs64_v2\\B5_seq_text2doc\\seed_42",
+      "docvqa_anls": {
+        "mean": 0.711002,
+        "ci_low": 0.697125,
+        "ci_high": 0.725227,
+        "half_width": 0.014051,
+        "n": 3141,
+        "cluster_ci_low": 0.682704,
+        "cluster_ci_high": 0.736514,
+        "cluster_half_width": 0.026905,
+        "n_clusters": 421,
+        "mean_cluster_size": 7.4608
+      },
+      "docvqa_vqa_accuracy": {
+        "mean": 0.238459,
+        "ci_low": 0.230712,
+        "ci_high": 0.247376,
+        "half_width": 0.008332,
+        "n": 3141
+      },
+      "textvqa_anls": {
+        "mean": 0.646466,
+        "ci_low": 0.629578,
+        "ci_high": 0.662759,
+        "half_width": 0.01659,
+        "n": 2860
+      },
+      "textvqa_vqa_accuracy": {
+        "mean": 0.479021,
+        "ci_low": 0.461416,
+        "ci_high": 0.496978,
+        "half_width": 0.017781,
+        "n": 2860,
+        "cluster_ci_low": 0.459036,
+        "cluster_ci_high": 0.496909,
+        "cluster_half_width": 0.018936,
+        "n_clusters": 1775,
+        "mean_cluster_size": 1.6113
+      },
+      "harmonic_mean": 0.572401,
+      "tg_vs_b1": {
+        "delta": -0.061655,
+        "p_value": 0.0005,
+        "n": 2860,
+        "wins_a": 312,
+        "ties": 2030,
+        "wins_b": 518,
+        "tg_point": -0.061655
+      },
+      "fr_vs_b2": {
+        "delta": -0.052522,
+        "p_value": 0.0005,
+        "n": 3141,
+        "wins_a": 302,
+        "ties": 2269,
+        "wins_b": 570,
+        "fr_point": -0.052521
+      }
+    }
+  ],
+  "few_shot_results": [
+    {
+      "label": "B1",
+      "exp": "B1",
+      "resolved_spec": "B1",
+      "alias_applied": false,
+      "source_namespace": "ebs64_v2",
+      "used_fallback": false,
+      "few_shot_pct": 100,
+      "run_dir": "TRAIN\\ALT_THREE_SPLITS\\runs\\smolvlm_500m\\ebs64_v2\\B1_target_only\\seed_42",
+      "docvqa_anls": {
+        "mean": 0.441854,
+        "ci_low": 0.425527,
+        "ci_high": 0.457301,
+        "half_width": 0.015887,
+        "n": 3141,
+        "cluster_ci_low": 0.418591,
+        "cluster_ci_high": 0.464314,
+        "cluster_half_width": 0.022861,
+        "n_clusters": 421,
+        "mean_cluster_size": 7.4608
+      },
+      "docvqa_vqa_accuracy": {
+        "mean": 0.125119,
+        "ci_low": 0.118327,
+        "ci_high": 0.132336,
+        "half_width": 0.007004,
+        "n": 3141
+      },
+      "textvqa_anls": {
+        "mean": 0.702392,
+        "ci_low": 0.687145,
+        "ci_high": 0.717927,
+        "half_width": 0.015391,
+        "n": 2860
+      },
+      "textvqa_vqa_accuracy": {
+        "mean": 0.540676,
+        "ci_low": 0.522844,
+        "ci_high": 0.558281,
+        "half_width": 0.017719,
+        "n": 2860,
+        "cluster_ci_low": 0.52136,
+        "cluster_ci_high": 0.558268,
+        "cluster_half_width": 0.018454,
+        "n_clusters": 1775,
+        "mean_cluster_size": 1.6113
+      },
+      "harmonic_mean": 0.486295,
+      "fr_vs_b2": {
+        "delta": 0.216627,
+        "p_value": 0.0005,
+        "n": 3141,
+        "wins_a": 1162,
+        "ties": 1682,
+        "wins_b": 297,
+        "fr_point": 0.216627
+      }
+    },
+    {
+      "label": "B4",
+      "exp": "B4",
+      "resolved_spec": "B4",
+      "alias_applied": false,
+      "source_namespace": "ebs64_v2",
+      "used_fallback": false,
+      "few_shot_pct": 100,
+      "run_dir": "TRAIN\\ALT_THREE_SPLITS\\runs\\smolvlm_500m\\ebs64_v2\\B4_seq_doc2text\\seed_42",
+      "docvqa_anls": {
+        "mean": 0.572622,
+        "ci_low": 0.557113,
+        "ci_high": 0.588089,
+        "half_width": 0.015488,
+        "n": 3141,
+        "cluster_ci_low": 0.547505,
+        "cluster_ci_high": 0.597829,
+        "cluster_half_width": 0.025162,
+        "n_clusters": 421,
+        "mean_cluster_size": 7.4608
+      },
+      "docvqa_vqa_accuracy": {
+        "mean": 0.172026,
+        "ci_low": 0.164916,
+        "ci_high": 0.179563,
+        "half_width": 0.007324,
+        "n": 3141
+      },
+      "textvqa_anls": {
+        "mean": 0.738734,
+        "ci_low": 0.723585,
+        "ci_high": 0.753084,
+        "half_width": 0.014749,
+        "n": 2860
+      },
+      "textvqa_vqa_accuracy": {
+        "mean": 0.587646,
+        "ci_low": 0.569927,
+        "ci_high": 0.604665,
+        "half_width": 0.017369,
+        "n": 2860,
+        "cluster_ci_low": 0.570433,
+        "cluster_ci_high": 0.606253,
+        "cluster_half_width": 0.01791,
+        "n_clusters": 1775,
+        "mean_cluster_size": 1.6113
+      },
+      "harmonic_mean": 0.580037,
+      "tg_vs_b1": {
+        "delta": 0.04697,
+        "p_value": 0.0005,
+        "n": 2860,
+        "wins_a": 326,
+        "ties": 2350,
+        "wins_b": 184,
+        "tg_point": 0.04697
+      },
+      "fr_vs_b2": {
+        "delta": 0.085858,
+        "p_value": 0.0005,
+        "n": 3141,
+        "wins_a": 781,
+        "ties": 1966,
+        "wins_b": 394,
+        "fr_point": 0.085859
+      }
+    }
+  ]
+}

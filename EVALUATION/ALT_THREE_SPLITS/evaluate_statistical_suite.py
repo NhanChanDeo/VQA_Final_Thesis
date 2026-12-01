@@ -3,59 +3,44 @@ Offline Phase D Statistical Evaluation Suite for CrossVQA (ALT_THREE_SPLITS).
 
 Consumes per-sample `preds_{eval_split}_{docvqa,textvqa}.jsonl` files and computes:
   - DocVQA ANLS & TextVQA VQA Accuracy + Harmonic Mean
-  - 95% Bootstrap Confidence Intervals (B = 1,000 resamples by default)
-  - Paired Permutation Significance Tests (two-sided, p < 0.05) across shared sample_ids
-  - Transfer Gain (TG vs. B1) and Forgetting Rate (FR vs. B2) with 95% Bootstrap CIs
-  - Markdown & LaTeX thesis tables + optional few-shot learning curve figure
+  - Sample-level 95% Bootstrap Confidence Intervals (B = 1,000)
+  - Cluster-aware Block Bootstrap 95% CIs grouped by `group_key` (ucsf_document_id / image_id)
+  - All-pairs Two-Sided Paired Permutation Significance Tests (p < 0.05) across shared sample_ids
+  - Transfer Gain (TG vs. B1) and Forgetting Rate (FR vs. B2)
+  - Split-isolated outputs under `EVALUATION/ALT_THREE_SPLITS/results/{eval_split}/`
 
 Usage:
     python EVALUATION/ALT_THREE_SPLITS/evaluate_statistical_suite.py \
-        --model smolvlm_500m --namespace ebs64 --seed 42 --eval_split test
+        --model smolvlm_500m --namespace ebs64_v2 --seed 42 --eval_split validation
 """
 
+from __future__ import annotations
+
 import argparse
+import csv
 import json
 from pathlib import Path
 import sys
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-if str(REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(REPO_ROOT))
+_EVAL_DIR = Path(__file__).resolve().parent
+REPO_ROOT = _EVAL_DIR.parents[1]
+for _p in (str(REPO_ROOT), str(_EVAL_DIR)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
-from TRAIN.src.metrics import compute_anls, compute_forgetting_rate, compute_transfer_gain, compute_vqa_accuracy
+from _eval_common import (  # noqa: E402
+    DEFAULT_MANIFEST_PATH,
+    EXP_FOLDER_MAP,
+    load_manifest_lookup,
+    parse_exp_aliases,
+    resolve_run_dir,
+    resolve_run_with_fallback,
+)
+from TRAIN.src.metrics import compute_anls, compute_forgetting_rate, compute_transfer_gain, compute_vqa_accuracy  # noqa: E402
 
-EXP_FOLDER_MAP = {
-    "Z0": "Z0",
-    "B1": "B1_target_only",
-    "B2": "B2_source_only",
-    "B3": "B3_joint",
-    "B4": "B4_seq_doc2text",
-    "B5": "B5_seq_text2doc",
-    "M1": "M1_dual_lora",
-    "M2": "M2_dual_lora_align",
-    "M3": "M3_curriculum",
-}
-
-
-def resolve_run_dir(
-    runs_root: Path,
-    model: str,
-    namespace: str,
-    exp: str,
-    seed: int,
-    few_shot_pct: int = 100,
-) -> Path:
-    """Resolves run artifact directory matching TRAIN/ALT_THREE_SPLITS/scripts/_common.py."""
-    if exp == "Z0":
-        return runs_root / model / "Z0"
-    exp_dir = EXP_FOLDER_MAP[exp]
-    ns = namespace.strip().strip("/")
-    base = runs_root / model / ns if ns else runs_root / model
-    if int(few_shot_pct) < 100:
-        return base / "few_shot" / f"{exp}_pct_{int(few_shot_pct):02d}" / f"seed_{int(seed)}"
-    return base / exp_dir / f"seed_{int(seed)}"
+DEFAULT_EXPS = ["Z0", "B1", "B2", "B3", "B4", "B5", "M1", "M2", "M3"]
 
 
 def load_jsonl_scores(jsonl_path: Path) -> Tuple[List[str], np.ndarray, np.ndarray]:
@@ -119,6 +104,67 @@ def bootstrap_ci(
     }
 
 
+def cluster_bootstrap_ci(
+    values: np.ndarray,
+    sample_ids: Sequence[str],
+    manifest_lookup: Dict[str, Dict[str, Any]],
+    n_bootstrap: int = 1000,
+    alpha: float = 0.05,
+    seed: int = 42,
+) -> Optional[Dict[str, float]]:
+    """
+    Computes cluster-resampled 95% bootstrap CI grouped by `group_key`
+    (ucsf_document_id for DocVQA; image_id for TextVQA), directly capturing
+    within-cluster correlation (Design Effect Eq. 2.8).
+    """
+    if not manifest_lookup or len(values) == 0:
+        return None
+
+    arr = np.asarray(values, dtype=np.float64)
+    group_map: Dict[str, int] = {}
+    g_ids: List[int] = []
+    matched = 0
+    for sid in sample_ids:
+        meta = manifest_lookup.get(str(sid))
+        if meta is not None:
+            gk = meta["group_key"]
+            matched += 1
+        else:
+            gk = str(sid)
+        if gk not in group_map:
+            group_map[gk] = len(group_map)
+        g_ids.append(group_map[gk])
+
+    if matched == 0:
+        return None
+
+    g_arr = np.asarray(g_ids, dtype=np.int64)
+    n_clusters = len(group_map)
+    cluster_sums = np.bincount(g_arr, weights=arr, minlength=n_clusters)
+    cluster_cnts = np.bincount(g_arr, minlength=n_clusters).astype(np.float64)
+
+    rng = np.random.default_rng(int(seed))
+    boot_means = np.empty(int(n_bootstrap), dtype=np.float64)
+    chunk = 250
+    for start in range(0, int(n_bootstrap), chunk):
+        cur = min(chunk, int(n_bootstrap) - start)
+        draw = rng.integers(0, n_clusters, size=(cur, n_clusters))
+        tot_sum = cluster_sums[draw].sum(axis=1)
+        tot_cnt = np.maximum(cluster_cnts[draw].sum(axis=1), 1.0)
+        boot_means[start : start + cur] = tot_sum / tot_cnt
+
+    low = float(np.quantile(boot_means, alpha / 2.0))
+    high = float(np.quantile(boot_means, 1.0 - alpha / 2.0))
+    cluster_hw = (high - low) / 2.0
+    return {
+        "cluster_ci_low": round(low, 6),
+        "cluster_ci_high": round(high, 6),
+        "cluster_half_width": round(cluster_hw, 6),
+        "n_clusters": int(n_clusters),
+        "mean_cluster_size": round(float(len(arr) / max(n_clusters, 1)), 4),
+    }
+
+
 def _align_paired_scores(
     ids_a: Sequence[str],
     vals_a: np.ndarray,
@@ -141,7 +187,7 @@ def paired_permutation_test(
     scores_b: np.ndarray,
     n_permutations: int = 2000,
     seed: int = 42,
-) -> Dict[str, float]:
+) -> Dict[str, Any]:
     """Two-sided paired sign-flip permutation test on aligned sample-level scores (A - B)."""
     a = np.asarray(scores_a, dtype=np.float64)
     b = np.asarray(scores_b, dtype=np.float64)
@@ -150,8 +196,12 @@ def paired_permutation_test(
 
     diffs = a - b
     obs = float(diffs.mean())
+    wins_a = int(np.sum(diffs > 1e-9))
+    ties = int(np.sum(np.abs(diffs) <= 1e-9))
+    wins_b = int(np.sum(diffs < -1e-9))
+
     if np.allclose(diffs, 0.0):
-        return {"delta": 0.0, "p_value": 1.0, "n": int(len(diffs))}
+        return {"delta": 0.0, "p_value": 1.0, "n": int(len(diffs)), "wins_a": wins_a, "ties": ties, "wins_b": wins_b}
 
     rng = np.random.default_rng(int(seed))
     abs_obs = abs(obs) - 1e-12
@@ -164,11 +214,72 @@ def paired_permutation_test(
         exceed += int(np.sum(np.abs(perm_means) >= abs_obs))
 
     p_val = float((exceed + 1) / (int(n_permutations) + 1))
-    return {"delta": round(obs, 6), "p_value": round(p_val, 6), "n": int(len(diffs))}
+    return {
+        "delta": round(obs, 6),
+        "p_value": round(p_val, 6),
+        "n": int(len(diffs)),
+        "wins_a": wins_a,
+        "ties": ties,
+        "wins_b": wins_b,
+    }
+
+
+def _compute_all_pairs_table(
+    rows: List[Dict[str, Any]],
+    domain: str,
+    n_permutations: int,
+    seed: int,
+) -> List[Dict[str, Any]]:
+    """Computes ordered all-pairs permutation significance tests (delta = B - A)."""
+    id_key = "doc_ids" if domain == "docvqa" else "tv_ids"
+    val_key = "doc_anls" if domain == "docvqa" else "tv_vqa"
+    pairs: List[Dict[str, Any]] = []
+
+    for i, rec_a in enumerate(rows):
+        for j, rec_b in enumerate(rows):
+            if i == j:
+                continue
+            a_vals, b_vals = _align_paired_scores(
+                rec_a["_raw"][id_key], rec_a["_raw"][val_key],
+                rec_b["_raw"][id_key], rec_b["_raw"][val_key],
+            )
+            if len(a_vals) == 0:
+                continue
+            res = paired_permutation_test(b_vals, a_vals, n_permutations=n_permutations, seed=seed + i * 31 + j)
+            pairs.append({
+                "domain": domain,
+                "metric": "anls" if domain == "docvqa" else "vqa_accuracy",
+                "exp_a": rec_a["exp"],
+                "exp_b": rec_b["exp"],
+                "label_a": rec_a["label"],
+                "label_b": rec_b["label"],
+                "n_aligned": res["n"],
+                "mean_a": round(float(a_vals.mean()), 6),
+                "mean_b": round(float(b_vals.mean()), 6),
+                "delta_b_minus_a": res["delta"],
+                "p_value": res["p_value"],
+                "significant_005": bool(res["p_value"] < 0.05),
+                "wins_b": res["wins_a"],
+                "ties": res["ties"],
+                "wins_a": res["wins_b"],
+            })
+    return pairs
+
+
+def _write_csv(path: Path, rows: List[Dict[str, Any]]) -> None:
+    if not rows:
+        return
+    with path.open("w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
+        writer.writeheader()
+        writer.writerows(rows)
 
 
 def _fmt_pct_ci(stat: Dict[str, float]) -> str:
-    return f"{100.0 * stat['mean']:.2f} [{100.0 * stat['ci_low']:.2f}, {100.0 * stat['ci_high']:.2f}]"
+    base = f"{100.0 * stat['mean']:.2f} [{100.0 * stat['ci_low']:.2f}, {100.0 * stat['ci_high']:.2f}]"
+    if "cluster_ci_low" in stat:
+        base += f" (cl. ±{100.0 * stat['cluster_half_width']:.2f})"
+    return base
 
 
 def _fmt_latex_ci(stat: Dict[str, float]) -> str:
@@ -177,16 +288,19 @@ def _fmt_latex_ci(stat: Dict[str, float]) -> str:
 
 def render_markdown_table(rows: List[Dict[str, Any]]) -> str:
     header = (
-        "| Run | DocVQA ANLS (95% CI) | TextVQA VQA-Acc (95% CI) | Harmonic Mean | "
+        "| Run | Namespace / Alias | DocVQA ANLS (95% CI) | TextVQA VQA-Acc (95% CI) | Harmonic Mean | "
         "TG vs B1 ($p$) | FR vs B2 ($p$) |\n"
-        "| :--- | :---: | :---: | :---: | :---: | :---: |"
+        "| :--- | :--- | :---: | :---: | :---: | :---: | :---: |"
     )
     lines = [header]
     for r in rows:
+        ns_tag = r["source_namespace"]
+        if r.get("alias_applied"):
+            ns_tag = f"{ns_tag} (alias: {r['resolved_spec']})"
         tg = f"{100.0 * r['tg_vs_b1']['delta']:+.2f} (p={r['tg_vs_b1']['p_value']:.4f})" if "tg_vs_b1" in r else "—"
         fr = f"{100.0 * r['fr_vs_b2']['delta']:+.2f} (p={r['fr_vs_b2']['p_value']:.4f})" if "fr_vs_b2" in r else "—"
         lines.append(
-            f"| {r['label']} | {_fmt_pct_ci(r['docvqa_anls'])} | {_fmt_pct_ci(r['textvqa_vqa_accuracy'])} | "
+            f"| {r['label']} | {ns_tag} | {_fmt_pct_ci(r['docvqa_anls'])} | {_fmt_pct_ci(r['textvqa_vqa_accuracy'])} | "
             f"{100.0 * r['harmonic_mean']:.2f} | {tg} | {fr} |"
         )
     return "\n".join(lines) + "\n"
@@ -223,29 +337,76 @@ def run_suite(
     n_permutations: int,
     boot_seed: int,
     out_dir: Path,
+    aliases: Optional[Dict[str, str]] = None,
+    fallback_namespaces: Optional[Sequence[str]] = None,
+    strict_exps: bool = False,
+    manifest_path: Optional[Path] = None,
 ) -> Dict[str, Any]:
     out_dir.mkdir(parents=True, exist_ok=True)
+    manifest_lookup = load_manifest_lookup(manifest_path=manifest_path, split_filter=eval_split)
     loaded: Dict[Tuple[str, int], Dict[str, Any]] = {}
+    resolution_log: List[Dict[str, Any]] = []
 
     def _try_load(exp: str, pct: int) -> Optional[Dict[str, Any]]:
-        run_dir = resolve_run_dir(runs_root, model, namespace, exp, seed, few_shot_pct=pct)
+        res = resolve_run_with_fallback(
+            runs_root=runs_root,
+            model=model,
+            namespace=namespace,
+            exp=exp,
+            seed=seed,
+            few_shot_pct=pct,
+            eval_split=eval_split,
+            aliases=aliases,
+            fallback_namespaces=fallback_namespaces,
+        )
+        run_dir: Optional[Path] = res["run_dir"]
+        resolution_log.append({
+            "exp": exp,
+            "few_shot_pct": pct,
+            "resolved_spec": res["resolved_spec"],
+            "alias_applied": res["alias_applied"],
+            "source_namespace": res["source_namespace"],
+            "used_fallback": res["used_fallback"],
+            "status": "loaded" if run_dir is not None else "missing",
+            "run_dir": str(run_dir.relative_to(REPO_ROOT).as_posix()) if run_dir is not None and run_dir.is_relative_to(REPO_ROOT) else str(run_dir),
+        })
+        if run_dir is None:
+            if strict_exps and pct == 100:
+                raise FileNotFoundError(
+                    f"Missing predictions for exp='{exp}' (resolved='{res['resolved_spec']}', split='{eval_split}') under {runs_root}/{model}."
+                )
+            return None
+
         doc_p = run_dir / f"preds_{eval_split}_docvqa.jsonl"
         tv_p = run_dir / f"preds_{eval_split}_textvqa.jsonl"
-        if not (doc_p.exists() and tv_p.exists()):
-            return None
         doc_ids, doc_anls, doc_vqa = load_jsonl_scores(doc_p)
         tv_ids, tv_anls, tv_vqa = load_jsonl_scores(tv_p)
+
         doc_stat = bootstrap_ci(doc_anls, n_bootstrap=n_bootstrap, seed=boot_seed)
+        doc_vqa_stat = bootstrap_ci(doc_vqa, n_bootstrap=n_bootstrap, seed=boot_seed + 2)
+        tv_anls_stat = bootstrap_ci(tv_anls, n_bootstrap=n_bootstrap, seed=boot_seed + 3)
         tv_stat = bootstrap_ci(tv_vqa, n_bootstrap=n_bootstrap, seed=boot_seed + 1)
+
+        doc_cl = cluster_bootstrap_ci(doc_anls, doc_ids, manifest_lookup, n_bootstrap=n_bootstrap, seed=boot_seed + 500)
+        if doc_cl:
+            doc_stat.update(doc_cl)
+        tv_cl = cluster_bootstrap_ci(tv_vqa, tv_ids, manifest_lookup, n_bootstrap=n_bootstrap, seed=boot_seed + 501)
+        if tv_cl:
+            tv_stat.update(tv_cl)
+
         hm = (2.0 * doc_stat["mean"] * tv_stat["mean"]) / max(doc_stat["mean"] + tv_stat["mean"], 1e-8)
         return {
             "label": f"{exp} ({pct}%)" if pct < 100 else exp,
             "exp": exp,
+            "resolved_spec": res["resolved_spec"],
+            "alias_applied": res["alias_applied"],
+            "source_namespace": res["source_namespace"],
+            "used_fallback": res["used_fallback"],
             "few_shot_pct": pct,
-            "run_dir": str(run_dir),
+            "run_dir": str(run_dir.relative_to(REPO_ROOT).as_posix()) if run_dir.is_relative_to(REPO_ROOT) else str(run_dir),
             "docvqa_anls": doc_stat,
-            "docvqa_vqa_accuracy": bootstrap_ci(doc_vqa, n_bootstrap=n_bootstrap, seed=boot_seed + 2),
-            "textvqa_anls": bootstrap_ci(tv_anls, n_bootstrap=n_bootstrap, seed=boot_seed + 3),
+            "docvqa_vqa_accuracy": doc_vqa_stat,
+            "textvqa_anls": tv_anls_stat,
             "textvqa_vqa_accuracy": tv_stat,
             "harmonic_mean": round(float(hm), 6),
             "_raw": {"doc_ids": doc_ids, "doc_anls": doc_anls, "tv_ids": tv_ids, "tv_vqa": tv_vqa},
@@ -323,16 +484,27 @@ def run_suite(
                     rec["fr_vs_b2"] = perm
             fs_rows.append(rec)
 
+    all_pairs_doc = _compute_all_pairs_table(main_rows, "docvqa", n_permutations=n_permutations, seed=boot_seed + 200)
+    all_pairs_tv = _compute_all_pairs_table(main_rows, "textvqa", n_permutations=n_permutations, seed=boot_seed + 400)
+    if all_pairs_doc:
+        _write_csv(out_dir / "pairwise_significance_docvqa.csv", all_pairs_doc)
+    if all_pairs_tv:
+        _write_csv(out_dir / "pairwise_significance_textvqa.csv", all_pairs_tv)
+
     def _strip_raw(row_list: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         return [{k: v for k, v in r.items() if k != "_raw"} for r in row_list]
 
     summary = {
         "model": model,
         "namespace": namespace,
+        "fallback_namespaces": list(fallback_namespaces or ()),
+        "aliases": aliases or {},
         "seed": seed,
         "eval_split": eval_split,
         "n_bootstrap": n_bootstrap,
         "n_permutations": n_permutations,
+        "cluster_bootstrap_enabled": bool(manifest_lookup),
+        "resolution_log": resolution_log,
         "main_results": _strip_raw(main_rows),
         "few_shot_results": _strip_raw(fs_rows),
     }
@@ -343,33 +515,6 @@ def run_suite(
     if fs_rows:
         (out_dir / "few_shot_table.md").write_text(render_markdown_table(fs_rows), encoding="utf-8")
         (out_dir / "few_shot_table.tex").write_text(render_latex_table(fs_rows), encoding="utf-8")
-        try:
-            import matplotlib.pyplot as plt
-
-            fig, ax = plt.subplots(figsize=(6.5, 4.0))
-            for exp in few_shot_exps:
-                pts = sorted(
-                    [(r["few_shot_pct"], r["textvqa_vqa_accuracy"]) for r in fs_rows if r["exp"] == exp],
-                    key=lambda x: x[0],
-                )
-                if pts:
-                    xs = [p[0] for p in pts]
-                    ys = [100.0 * p[1]["mean"] for p in pts]
-                    yerr = [100.0 * p[1]["half_width"] for p in pts]
-                    ax.errorbar(xs, ys, yerr=yerr, marker="o", capsize=3, label=exp)
-            ax.set_xscale("log")
-            ax.set_xticks(sorted(set(int(p) for p in few_shot_pcts)))
-            ax.get_xaxis().set_major_formatter(plt.ScalarFormatter())
-            ax.set_xlabel("TextVQA Target Training Subset (%)")
-            ax.set_ylabel("TextVQA VQA-Accuracy (%)")
-            ax.set_title(f"Few-Shot Target Adaptation ({model}, {eval_split})")
-            ax.grid(True, alpha=0.3)
-            ax.legend()
-            plt.tight_layout()
-            plt.savefig(out_dir / "few_shot_learning_curve.png", dpi=160)
-            plt.close(fig)
-        except Exception:
-            pass
 
     return summary
 
@@ -379,16 +524,23 @@ def main() -> None:
     parser.add_argument("--runs_root", default="TRAIN/ALT_THREE_SPLITS/runs")
     parser.add_argument("--model", default="smolvlm_500m")
     parser.add_argument("--namespace", default="ebs64_v2")
+    parser.add_argument("--fallback_namespaces", nargs="*", default=["ebs64", "default"], help="Ordered fallback namespaces when an experiment is absent in --namespace.")
+    parser.add_argument("--exp_alias", nargs="*", default=[], help="Logical experiment aliases, e.g. M2=M2_dual_lora_align_infonce or M1=B3.")
+    parser.add_argument("--strict_exps", action="store_true", help="Raise an error if any requested --exps run is missing.")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--eval_split", default="test", choices=["validation", "test"])
-    parser.add_argument("--exps", nargs="+", default=["Z0", "B1", "B2", "B3", "B4"])
+    parser.add_argument("--exps", nargs="+", default=DEFAULT_EXPS)
     parser.add_argument("--few_shot_pcts", nargs="+", type=int, default=[1, 5, 10, 25, 100])
     parser.add_argument("--few_shot_exps", nargs="+", default=["B1", "B4"])
     parser.add_argument("--n_bootstrap", type=int, default=1000)
     parser.add_argument("--n_permutations", type=int, default=2000)
     parser.add_argument("--boot_seed", type=int, default=42)
-    parser.add_argument("--out_dir", default="EVALUATION/ALT_THREE_SPLITS/results")
+    parser.add_argument("--manifest_path", default=str(DEFAULT_MANIFEST_PATH))
+    parser.add_argument("--out_dir", default=None, help="Output directory (defaults to EVALUATION/ALT_THREE_SPLITS/results/{eval_split}).")
     args = parser.parse_args()
+
+    out_dir = Path(args.out_dir) if args.out_dir else Path(f"EVALUATION/ALT_THREE_SPLITS/results/{args.eval_split}")
+    aliases = parse_exp_aliases(args.exp_alias)
 
     summary = run_suite(
         runs_root=Path(args.runs_root),
@@ -402,9 +554,18 @@ def main() -> None:
         n_bootstrap=args.n_bootstrap,
         n_permutations=args.n_permutations,
         boot_seed=args.boot_seed,
-        out_dir=Path(args.out_dir),
+        out_dir=out_dir,
+        aliases=aliases,
+        fallback_namespaces=args.fallback_namespaces,
+        strict_exps=args.strict_exps,
+        manifest_path=Path(args.manifest_path) if args.manifest_path else None,
     )
-    print(f"Evaluated {len(summary['main_results'])} main runs and {len(summary['few_shot_results'])} few-shot runs -> {args.out_dir}")
+    loaded_exps = [r["exp"] for r in summary["main_results"]]
+    skipped = [r["exp"] for r in summary["resolution_log"] if r["status"] == "missing" and r["few_shot_pct"] == 100]
+    print(
+        f"[{args.eval_split}] Evaluated {len(loaded_exps)} main runs {loaded_exps} "
+        f"(skipped missing: {skipped}; few-shot: {len(summary['few_shot_results'])}) -> {out_dir}"
+    )
 
 
 if __name__ == "__main__":
