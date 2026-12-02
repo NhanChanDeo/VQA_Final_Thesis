@@ -1,0 +1,10 @@
+{"epoch": 1, "opt_step": 1, "loss_total": 1.8352315500378609, "loss_gen": 1.8352315500378609, "loss_align": 0.0, "loss_gate": 0.0, "router_acc": 0.0, "lr": 0.0003918985947228995, "gpu_mem_gb": 6.852}
+{"epoch": 1, "opt_step": 2, "loss_total": 1.4318605065345764, "loss_gen": 1.4318605065345764, "loss_align": 0.0, "loss_gate": 0.0, "router_acc": 0.0, "lr": 0.00036825070656623627, "gpu_mem_gb": 6.876}
+{"epoch": 1, "opt_step": 3, "loss_total": 1.4927381128072739, "loss_gen": 1.4927381128072739, "loss_align": 0.0, "loss_gate": 0.0, "router_acc": 0.0, "lr": 0.00033097214678905705, "gpu_mem_gb": 6.888}
+{"epoch": 1, "opt_step": 4, "loss_total": 1.2957160100340843, "loss_gen": 1.2957160100340843, "loss_align": 0.0, "loss_gate": 0.0, "router_acc": 0.0, "lr": 0.0002830830026003773, "gpu_mem_gb": 6.888}
+{"epoch": 1, "opt_step": 5, "loss_total": 1.515103965997696, "loss_gen": 1.515103965997696, "loss_align": 0.0, "loss_gate": 0.0, "router_acc": 0.0, "lr": 0.00022846296765465705, "gpu_mem_gb": 6.893}
+{"epoch": 2, "opt_step": 7, "loss_total": 1.174203023314476, "loss_gen": 1.174203023314476, "loss_align": 0.0, "loss_gate": 0.0, "router_acc": 0.0, "lr": 0.00011691699739962274, "gpu_mem_gb": 6.893}
+{"epoch": 2, "opt_step": 8, "loss_total": 1.0113112181425095, "loss_gen": 1.0113112181425095, "loss_align": 0.0, "loss_gate": 0.0, "router_acc": 0.0, "lr": 6.9027853210943e-05, "gpu_mem_gb": 6.893}
+{"epoch": 2, "opt_step": 9, "loss_total": 0.7854588739573956, "loss_gen": 0.7854588739573956, "loss_align": 0.0, "loss_gate": 0.0, "router_acc": 0.0, "lr": 3.174929343376374e-05, "gpu_mem_gb": 6.893}
+{"epoch": 2, "opt_step": 10, "loss_total": 0.7536738030612469, "loss_gen": 0.7536738030612469, "loss_align": 0.0, "loss_gate": 0.0, "router_acc": 0.0, "lr": 8.10140527710055e-06, "gpu_mem_gb": 6.893}
+{"epoch": 2, "opt_step": 11, "loss_total": 0.6278143711388111, "loss_gen": 0.6278143711388111, "loss_align": 0.0, "loss_gate": 0.0, "router_acc": 0.0, "lr": 0.0, "gpu_mem_gb": 6.893}
