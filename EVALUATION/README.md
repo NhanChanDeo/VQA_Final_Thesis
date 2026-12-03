@@ -12,12 +12,14 @@ Offline, CPU-only statistical evaluation, subgroup slice analysis, thesis visual
 EVALUATION/
 ├── README.md
 └── ALT_THREE_SPLITS/
+    ├── 00_Run_Evaluation_Suite_Colab.ipynb # End-to-end Colab runner (test inference + stats + figures + sync)
     ├── evaluate_statistical_suite.py       # 95% Sample + Cluster Bootstrap CIs, all-pairs permutation matrix
     ├── slice_error_analysis.py             # Question prefix, answer type, OCR density, consensus slices
     ├── generate_thesis_figures.py          # 300-dpi thesis PNGs (bars+CI, Pareto, TG-vs-FR, training dynamics)
     ├── sample_error_taxonomy.py            # Stratified E1–E7 sampler + deterministic rule-based pre-tagger
     ├── summarize_error_taxonomy.py         # Aggregates annotated E1–E7 CSV into MD/TeX tables & figure
     ├── 01_Error_Taxonomy_Inspector.ipynb   # Interactive E1–E7 viewer/labeler (Colab + Local CPU compatible)
+    ├── 02_Few_Shot_Comparison.ipynb        # Interactive 1%->100% B1 vs B4 scaling explorer (Colab + Local CPU)
     ├── results/
     │   ├── validation/                     # Intermediate development diagnostics (Z0, B1–B5)
     │   └── test/                           # Held-out NEW_test verdict tables (isolated from validation)
