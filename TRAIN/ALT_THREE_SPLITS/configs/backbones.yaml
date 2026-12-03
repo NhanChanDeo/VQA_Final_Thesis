@@ -83,7 +83,7 @@ hardware_profiles:
     attn_implementation: "sdpa"
     per_device_train_batch_size: 8
     gradient_accumulation_steps: 8
-    eval_batch_size: 8
+    eval_batch_size: 32
     min_pixels: 200704
     max_pixels: 1048576
     smolvlm_longest_edge: 1536
