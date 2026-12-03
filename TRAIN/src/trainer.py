@@ -81,7 +81,7 @@ HARDWARE_PROFILES: Dict[str, Dict[str, Any]] = {
         "attn_implementation": "sdpa",
         "per_device_train_batch_size": 8,
         "gradient_accumulation_steps": 8,
-        "eval_batch_size": 8,
+        "eval_batch_size": 32,
         "min_pixels": 256 * 28 * 28,
         "max_pixels": 1024 * 1024,
         "smolvlm_longest_edge": 1536,
