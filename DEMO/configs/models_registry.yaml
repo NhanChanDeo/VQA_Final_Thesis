@@ -1,0 +1,200 @@
+# CrossVQA DEMO Model Registry (Relative Paths & Hugging Face Hub)
+# Scope: Phase 1 Gradio MVP on primary backbone HuggingFaceTB/SmolVLM-500M-Base
+# Note: M1, M2, and M3 (Dual-LoRA) are out of scope for the current thesis.
+
+backbone:
+  key: "smolvlm_500m"
+  repo_id: "HuggingFaceTB/SmolVLM-500M-Base"
+  model_type: "smolvlm"
+  longest_edge: 1536
+  max_new_tokens_default: 32
+
+hub:
+  checkpoint_repo_id: "gamusa/crossvqa-checkpoints"
+  namespace: "ebs64_v2"
+  seed: 42
+  checkpoint_tag: "best"
+
+paths:
+  cache_dir: "DEMO/.cache/checkpoints"
+  results_json: "CROSSVQA_RESULTS_TO_DATE.json"
+  figures_dir: "EVALUATION/ALT_THREE_SPLITS/figures/test"
+  examples_dir: "DEMO/assets/examples"
+  examples_manifest: "DEMO/assets/examples/manifest.json"
+
+models:
+  Z0:
+    display_name: "Z0 — Frozen Zero-Shot (SmolVLM-500M)"
+    group: "main"
+    adapter_type: "none"
+    hf_subpath: null
+    few_shot_pct: 100
+    description: "Unadapted base backbone establishing the zero-shot performance floor."
+    test_metrics:
+      docvqa_anls: 0.84
+      textvqa_acc: 22.63
+      harmonic_mean: 1.62
+
+  B1:
+    display_name: "B1 — Target-Only (TextVQA LoRA)"
+    group: "main"
+    adapter_type: "peft_lora"
+    hf_subpath: "alt_three_splits/ebs64_v2/smolvlm_500m/B1_target_only/seed_42/best"
+    few_shot_pct: 100
+    description: "Scene-text specialist trained solely on 100% TextVQA."
+    test_metrics:
+      docvqa_anls: 43.09
+      textvqa_acc: 54.78
+      harmonic_mean: 48.24
+
+  B2:
+    display_name: "B2 — Source-Only (DocVQA LoRA)"
+    group: "main"
+    adapter_type: "peft_lora"
+    hf_subpath: "alt_three_splits/ebs64_v2/smolvlm_500m/B2_source_only/seed_42/best"
+    few_shot_pct: 100
+    description: "Document specialist trained solely on 100% DocVQA."
+    test_metrics:
+      docvqa_anls: 67.69
+      textvqa_acc: 39.55
+      harmonic_mean: 49.93
+
+  B3:
+    display_name: "B3 — Joint Multi-Domain (50/50 Interleaved)"
+    group: "main"
+    adapter_type: "peft_lora"
+    hf_subpath: "alt_three_splits/ebs64_v2/smolvlm_500m/B3_joint/seed_42/best"
+    few_shot_pct: 100
+    description: "Balanced interleaved DocVQA + TextVQA LoRA mitigating sequential forgetting."
+    test_metrics:
+      docvqa_anls: 63.25
+      textvqa_acc: 52.76
+      harmonic_mean: 57.53
+
+  B4:
+    display_name: "B4 — Sequential Transfer (Doc -> Text)"
+    group: "main"
+    adapter_type: "peft_lora"
+    hf_subpath: "alt_three_splits/ebs64_v2/smolvlm_500m/B4_seq_doc2text/seed_42/best"
+    few_shot_pct: 100
+    description: "Best TextVQA transfer (+4.38% TG vs B1) with measurable DocVQA forgetting (-11.65% FR vs B2)."
+    test_metrics:
+      docvqa_anls: 56.04
+      textvqa_acc: 59.16
+      harmonic_mean: 57.56
+
+  B5:
+    display_name: "B5 — Reverse Sequential (Text -> Doc)"
+    group: "main"
+    adapter_type: "peft_lora"
+    hf_subpath: "alt_three_splits/ebs64_v2/smolvlm_500m/B5_seq_text2doc/seed_42/best"
+    few_shot_pct: 100
+    description: "Best DocVQA score (+3.67% reverse transfer vs B2), demonstrating directional transfer asymmetry."
+    test_metrics:
+      docvqa_anls: 71.36
+      textvqa_acc: 47.82
+      harmonic_mean: 57.27
+
+  B1_pct_01:
+    display_name: "B1 (1% TextVQA — 328 queries)"
+    group: "few_shot"
+    family: "B1"
+    adapter_type: "peft_lora"
+    hf_subpath: "alt_three_splits/ebs64_v2/smolvlm_500m/few_shot/B1_pct_01/seed_42/best"
+    few_shot_pct: 1
+    description: "Target-only LoRA trained on 1% TextVQA budget (208 images / 328 queries)."
+    test_metrics:
+      docvqa_anls: 1.42
+      textvqa_acc: 44.30
+      harmonic_mean: 2.76
+
+  B1_pct_05:
+    display_name: "B1 (5% TextVQA — 1,637 queries)"
+    group: "few_shot"
+    family: "B1"
+    adapter_type: "peft_lora"
+    hf_subpath: "alt_three_splits/ebs64_v2/smolvlm_500m/few_shot/B1_pct_05/seed_42/best"
+    few_shot_pct: 5
+    description: "Target-only LoRA trained on 5% TextVQA budget (1,040 images / 1,637 queries)."
+    test_metrics:
+      docvqa_anls: 13.70
+      textvqa_acc: 48.24
+      harmonic_mean: 21.34
+
+  B1_pct_10:
+    display_name: "B1 (10% TextVQA — 3,277 queries)"
+    group: "few_shot"
+    family: "B1"
+    adapter_type: "peft_lora"
+    hf_subpath: "alt_three_splits/ebs64_v2/smolvlm_500m/few_shot/B1_pct_10/seed_42/best"
+    few_shot_pct: 10
+    description: "Target-only LoRA trained on 10% TextVQA budget (2,081 images / 3,277 queries)."
+    test_metrics:
+      docvqa_anls: 26.78
+      textvqa_acc: 50.08
+      harmonic_mean: 34.89
+
+  B1_pct_25:
+    display_name: "B1 (25% TextVQA — 8,191 queries)"
+    group: "few_shot"
+    family: "B1"
+    adapter_type: "peft_lora"
+    hf_subpath: "alt_three_splits/ebs64_v2/smolvlm_500m/few_shot/B1_pct_25/seed_42/best"
+    few_shot_pct: 25
+    description: "Target-only LoRA trained on 25% TextVQA budget (5,202 images / 8,191 queries)."
+    test_metrics:
+      docvqa_anls: 41.61
+      textvqa_acc: 52.88
+      harmonic_mean: 46.57
+
+  B4_pct_01:
+    display_name: "B4 (1% TextVQA — 328 queries)"
+    group: "few_shot"
+    family: "B4"
+    adapter_type: "peft_lora"
+    hf_subpath: "alt_three_splits/ebs64_v2/smolvlm_500m/few_shot/B4_pct_01/seed_42/best"
+    few_shot_pct: 1
+    description: "Sequential Doc->Text LoRA (from B2/best) adapted on 1% TextVQA budget."
+    test_metrics:
+      docvqa_anls: 58.30
+      textvqa_acc: 43.79
+      harmonic_mean: 50.01
+
+  B4_pct_05:
+    display_name: "B4 (5% TextVQA — 1,637 queries)"
+    group: "few_shot"
+    family: "B4"
+    adapter_type: "peft_lora"
+    hf_subpath: "alt_three_splits/ebs64_v2/smolvlm_500m/few_shot/B4_pct_05/seed_42/best"
+    few_shot_pct: 5
+    description: "Sequential Doc->Text LoRA (from B2/best) adapted on 5% TextVQA budget."
+    test_metrics:
+      docvqa_anls: 57.18
+      textvqa_acc: 47.76
+      harmonic_mean: 52.05
+
+  B4_pct_10:
+    display_name: "B4 (10% TextVQA — 3,277 queries)"
+    group: "few_shot"
+    family: "B4"
+    adapter_type: "peft_lora"
+    hf_subpath: "alt_three_splits/ebs64_v2/smolvlm_500m/few_shot/B4_pct_10/seed_42/best"
+    few_shot_pct: 10
+    description: "Sequential Doc->Text LoRA (from B2/best) adapted on 10% TextVQA budget."
+    test_metrics:
+      docvqa_anls: 58.91
+      textvqa_acc: 49.59
+      harmonic_mean: 53.85
+
+  B4_pct_25:
+    display_name: "B4 (25% TextVQA — 8,191 queries)"
+    group: "few_shot"
+    family: "B4"
+    adapter_type: "peft_lora"
+    hf_subpath: "alt_three_splits/ebs64_v2/smolvlm_500m/few_shot/B4_pct_25/seed_42/best"
+    few_shot_pct: 25
+    description: "Sequential Doc->Text LoRA (from B2/best) adapted on 25% TextVQA budget."
+    test_metrics:
+      docvqa_anls: 53.77
+      textvqa_acc: 50.55
+      harmonic_mean: 52.11

@@ -1,0 +1,24 @@
+services:
+  crossvqa-demo:
+    build:
+      context: ../..
+      dockerfile: DEMO/deploy/Dockerfile
+    image: crossvqa-demo:latest
+    container_name: crossvqa-demo
+    ports:
+      - "8000:8000"
+    environment:
+      HF_TOKEN: ${HF_TOKEN:-}
+      CROSSVQA_DEVICE: ${CROSSVQA_DEVICE:-auto}
+      CROSSVQA_LONGEST_EDGE: ${CROSSVQA_LONGEST_EDGE:-1536}
+      CROSSVQA_PRELOAD_MODELS: ${CROSSVQA_PRELOAD_MODELS:-B4}
+      CROSSVQA_MOUNT_GRADIO: ${CROSSVQA_MOUNT_GRADIO:-1}
+      HF_HOME: /data/hf_cache
+    volumes:
+      - crossvqa_hf_cache:/data/hf_cache
+      - crossvqa_adapter_cache:/app/DEMO/.cache/checkpoints
+    restart: unless-stopped
+
+volumes:
+  crossvqa_hf_cache:
+  crossvqa_adapter_cache:
