@@ -32,7 +32,7 @@ models:
     description: "Unadapted base backbone establishing the zero-shot performance floor."
     test_metrics:
       docvqa_anls: 0.84
-      textvqa_acc: 22.63
+      textvqa_acc: 24.08
       harmonic_mean: 1.62
 
   B1:
@@ -44,8 +44,8 @@ models:
     description: "Scene-text specialist trained solely on 100% TextVQA."
     test_metrics:
       docvqa_anls: 43.09
-      textvqa_acc: 54.78
-      harmonic_mean: 48.24
+      textvqa_acc: 54.68
+      harmonic_mean: 48.20
 
   B2:
     display_name: "B2 — Source-Only (DocVQA LoRA)"
@@ -56,8 +56,8 @@ models:
     description: "Document specialist trained solely on 100% DocVQA."
     test_metrics:
       docvqa_anls: 67.69
-      textvqa_acc: 39.55
-      harmonic_mean: 49.93
+      textvqa_acc: 39.77
+      harmonic_mean: 50.10
 
   B3:
     display_name: "B3 — Joint Multi-Domain (50/50 Interleaved)"
@@ -68,8 +68,8 @@ models:
     description: "Balanced interleaved DocVQA + TextVQA LoRA mitigating sequential forgetting."
     test_metrics:
       docvqa_anls: 63.25
-      textvqa_acc: 52.76
-      harmonic_mean: 57.53
+      textvqa_acc: 52.84
+      harmonic_mean: 57.58
 
   B4:
     display_name: "B4 — Sequential Transfer (Doc -> Text)"
@@ -77,11 +77,11 @@ models:
     adapter_type: "peft_lora"
     hf_subpath: "alt_three_splits/ebs64_v2/smolvlm_500m/B4_seq_doc2text/seed_42/best"
     few_shot_pct: 100
-    description: "Best TextVQA transfer (+4.38% TG vs B1) with measurable DocVQA forgetting (-11.65% FR vs B2)."
+    description: "Best TextVQA transfer (+4.28% TG vs B1) with measurable DocVQA forgetting (-11.65% FR vs B2)."
     test_metrics:
       docvqa_anls: 56.04
-      textvqa_acc: 59.16
-      harmonic_mean: 57.56
+      textvqa_acc: 58.96
+      harmonic_mean: 57.46
 
   B5:
     display_name: "B5 — Reverse Sequential (Text -> Doc)"
@@ -92,8 +92,8 @@ models:
     description: "Best DocVQA score (+3.67% reverse transfer vs B2), demonstrating directional transfer asymmetry."
     test_metrics:
       docvqa_anls: 71.36
-      textvqa_acc: 47.82
-      harmonic_mean: 57.27
+      textvqa_acc: 48.14
+      harmonic_mean: 57.49
 
   B1_pct_01:
     display_name: "B1 (1% TextVQA — 328 queries)"
@@ -105,7 +105,7 @@ models:
     description: "Target-only LoRA trained on 1% TextVQA budget (208 images / 328 queries)."
     test_metrics:
       docvqa_anls: 1.42
-      textvqa_acc: 44.30
+      textvqa_acc: 44.59
       harmonic_mean: 2.76
 
   B1_pct_05:
@@ -118,8 +118,8 @@ models:
     description: "Target-only LoRA trained on 5% TextVQA budget (1,040 images / 1,637 queries)."
     test_metrics:
       docvqa_anls: 13.70
-      textvqa_acc: 48.24
-      harmonic_mean: 21.34
+      textvqa_acc: 48.36
+      harmonic_mean: 21.35
 
   B1_pct_10:
     display_name: "B1 (10% TextVQA — 3,277 queries)"
@@ -132,7 +132,7 @@ models:
     test_metrics:
       docvqa_anls: 26.78
       textvqa_acc: 50.08
-      harmonic_mean: 34.89
+      harmonic_mean: 34.90
 
   B1_pct_25:
     display_name: "B1 (25% TextVQA — 8,191 queries)"
@@ -144,8 +144,8 @@ models:
     description: "Target-only LoRA trained on 25% TextVQA budget (5,202 images / 8,191 queries)."
     test_metrics:
       docvqa_anls: 41.61
-      textvqa_acc: 52.88
-      harmonic_mean: 46.57
+      textvqa_acc: 52.83
+      harmonic_mean: 46.55
 
   B4_pct_01:
     display_name: "B4 (1% TextVQA — 328 queries)"
@@ -157,8 +157,8 @@ models:
     description: "Sequential Doc->Text LoRA (from B2/best) adapted on 1% TextVQA budget."
     test_metrics:
       docvqa_anls: 58.30
-      textvqa_acc: 43.79
-      harmonic_mean: 50.01
+      textvqa_acc: 43.97
+      harmonic_mean: 50.13
 
   B4_pct_05:
     display_name: "B4 (5% TextVQA — 1,637 queries)"
@@ -170,8 +170,8 @@ models:
     description: "Sequential Doc->Text LoRA (from B2/best) adapted on 5% TextVQA budget."
     test_metrics:
       docvqa_anls: 57.18
-      textvqa_acc: 47.76
-      harmonic_mean: 52.05
+      textvqa_acc: 47.82
+      harmonic_mean: 52.08
 
   B4_pct_10:
     display_name: "B4 (10% TextVQA — 3,277 queries)"
@@ -183,8 +183,8 @@ models:
     description: "Sequential Doc->Text LoRA (from B2/best) adapted on 10% TextVQA budget."
     test_metrics:
       docvqa_anls: 58.91
-      textvqa_acc: 49.59
-      harmonic_mean: 53.85
+      textvqa_acc: 49.65
+      harmonic_mean: 53.89
 
   B4_pct_25:
     display_name: "B4 (25% TextVQA — 8,191 queries)"
@@ -196,5 +196,5 @@ models:
     description: "Sequential Doc->Text LoRA (from B2/best) adapted on 25% TextVQA budget."
     test_metrics:
       docvqa_anls: 53.77
-      textvqa_acc: 50.55
-      harmonic_mean: 52.11
+      textvqa_acc: 50.54
+      harmonic_mean: 52.10

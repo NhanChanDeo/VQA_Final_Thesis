@@ -15,7 +15,7 @@ import shutil
 import sys
 import time
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 from PIL import Image
 import torch
@@ -554,22 +554,41 @@ def run_evaluation(
         gen_tokens = generated_ids[:, input_len:]
         decoded_batch = tokenizer.batch_decode(gen_tokens, skip_special_tokens=True)
 
-        for meta, pred_raw in zip(meta_list, decoded_batch):
+        routing = getattr(model, "last_routing_outputs", None)
+        routing_gw = routing.get("gate_weights") if isinstance(routing, dict) else None
+        routing_gl = routing.get("gate_logits") if isinstance(routing, dict) else None
+        routing_aw = routing.get("applied_weights") if isinstance(routing, dict) else None
+        routing_mode = getattr(model, "routing_mode", None)
+
+        for idx_in_batch, (meta, pred_raw) in enumerate(zip(meta_list, decoded_batch)):
             pred_text = pred_raw.strip()
             gt_list = meta["answers"]
             orig_order.append(meta["_orig_idx"])
             predictions.append(pred_text)
             ground_truths.append(gt_list)
             if return_details:
-                details.append(
-                    {
-                        "sample_id": meta["sample_id"],
-                        "domain_type": meta["domain_type"],
-                        "question": meta["question"],
-                        "prediction": pred_text,
-                        "answers": gt_list,
-                    }
-                )
+                row = {
+                    "sample_id": meta["sample_id"],
+                    "domain_type": meta["domain_type"],
+                    "question": meta["question"],
+                    "prediction": pred_text,
+                    "answers": gt_list,
+                }
+                if (
+                    routing_gw is not None
+                    and routing_gl is not None
+                    and routing_gw.shape[0] == len(meta_list)
+                ):
+                    row["router_prob_doc"] = round(float(routing_gw[idx_in_batch, 0].item()), 6)
+                    row["router_prob_scene"] = round(float(routing_gw[idx_in_batch, 1].item()), 6)
+                    row["router_pred_domain"] = (
+                        "document_text" if int(routing_gl[idx_in_batch].argmax().item()) == 0 else "scene_text"
+                    )
+                    if routing_aw is not None and routing_aw.shape[0] == len(meta_list):
+                        row["router_applied_doc"] = round(float(routing_aw[idx_in_batch, 0].item()), 6)
+                    if routing_mode is not None:
+                        row["router_mode"] = str(routing_mode)
+                details.append(row)
 
     is_map_style = (
         hasattr(eval_dataset, "__len__")
@@ -757,6 +776,9 @@ class CrossVQATrainer:
         align_loss_fn=None,
         lambda_align: float = 0.0,
         lambda_gate: float = 0.0,
+        gate_label_smoothing: float = 0.0,
+        gate_class_weights: Optional[Sequence[float]] = None,
+        disable_gen_loss: bool = False,
         curriculum_transform=None,
         checkpoint_manager: Optional[CheckpointManager] = None,
     ) -> None:
@@ -777,6 +799,9 @@ class CrossVQATrainer:
         self.align_loss_fn = align_loss_fn
         self.lambda_align = float(lambda_align)
         self.lambda_gate = float(lambda_gate)
+        self.gate_label_smoothing = float(max(0.0, min(0.49, gate_label_smoothing)))
+        self.gate_class_weights = tuple(float(x) for x in gate_class_weights) if gate_class_weights else None
+        self.disable_gen_loss = bool(disable_gen_loss)
         self.curriculum_transform = curriculum_transform
         self.checkpoint_manager = checkpoint_manager
         self.log_path = self.run_dir / "train_log.jsonl"
@@ -1096,13 +1121,31 @@ class CrossVQATrainer:
                     gate_logits = routing.get("gate_logits")
                     pooled_vis = routing.get("pooled_vis")
                     if gate_logits is not None and self.lambda_gate > 0.0:
-                        loss_gate = F.cross_entropy(gate_logits.float(), d_ids)
+                        g_weight = (
+                            torch.tensor(self.gate_class_weights, device=gate_logits.device, dtype=torch.float32)
+                            if self.gate_class_weights is not None
+                            else None
+                        )
+                        loss_gate = F.cross_entropy(
+                            gate_logits.float(),
+                            d_ids,
+                            weight=g_weight,
+                            label_smoothing=self.gate_label_smoothing,
+                        )
                         router_acc = float((gate_logits.argmax(dim=-1) == d_ids).float().mean().item())
                     if self.align_loss_fn is not None and pooled_vis is not None and self.lambda_align > 0.0:
                         loss_align = self.align_loss_fn(pooled_vis, d_ids)
 
-                loss_total = loss_gen + self.lambda_align * loss_align + self.lambda_gate * loss_gate
-                (loss_total / self.gradient_accumulation_steps).backward()
+                active_terms = []
+                if not self.disable_gen_loss and loss_gen.requires_grad:
+                    active_terms.append(loss_gen)
+                if self.lambda_align > 0.0 and loss_align.requires_grad:
+                    active_terms.append(self.lambda_align * loss_align)
+                if self.lambda_gate > 0.0 and loss_gate.requires_grad:
+                    active_terms.append(self.lambda_gate * loss_gate)
+                loss_total = sum(active_terms) if active_terms else loss_gen.new_tensor(0.0)
+                if loss_total.requires_grad:
+                    (loss_total / self.gradient_accumulation_steps).backward()
 
                 acc_total += float(loss_total.item())
                 acc_gen += float(loss_gen.item())

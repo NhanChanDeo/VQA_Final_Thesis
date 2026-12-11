@@ -447,6 +447,123 @@ class PairedDomainDataset(IterableDataset):
             pairs_emitted += 1
 
 
+class AnchorInterleavedDomainDataset(IterableDataset):
+    """
+    Yields full target (scene) examples interleaved with lightweight source (doc) replay anchors
+    at ratio 1 doc per `scene_per_doc` scene examples (e.g., 1:4 -> 20% doc, 80% scene).
+    Eliminates wasted gradient-graph steps on frozen A_doc pages while maintaining router balance.
+    """
+
+    def __init__(
+        self,
+        doc_dataset,
+        scene_dataset,
+        scene_per_doc: int = 4,
+        seed: int = 42,
+        shuffle_buffer: int = 1024,
+        bucket_batch_size: int = 0,
+    ) -> None:
+        super().__init__()
+        self.doc_dataset = doc_dataset
+        self.scene_dataset = scene_dataset
+        self.scene_per_doc = max(1, int(scene_per_doc))
+        self.seed = int(seed)
+        self.shuffle_buffer = int(shuffle_buffer)
+        self.bucket_batch_size = max(0, int(bucket_batch_size))
+        self._epoch = 0
+        self._skip_samples = 0
+        self._doc_areas: Optional[List[int]] = None
+        self._scene_areas: Optional[List[int]] = None
+
+    def set_epoch(
+        self,
+        epoch: int,
+        skip_samples: int = 0,
+        bucket_batch_size: Optional[int] = None,
+    ) -> None:
+        self._epoch = int(epoch)
+        self._skip_samples = max(0, int(skip_samples))
+        if bucket_batch_size is not None:
+            self.bucket_batch_size = int(bucket_batch_size)
+
+    def _ensure_areas(self) -> None:
+        if self.bucket_batch_size <= 1:
+            return
+        if self._doc_areas is None:
+            self._doc_areas = extract_dataset_image_areas(self.doc_dataset)
+        if self._scene_areas is None:
+            self._scene_areas = extract_dataset_image_areas(self.scene_dataset)
+
+    def __len__(self) -> int:
+        if _is_map_style_dataset(self.scene_dataset):
+            n_scene = len(self.scene_dataset)
+            n_doc_anchors = (n_scene + self.scene_per_doc - 1) // self.scene_per_doc
+            return n_scene + n_doc_anchors
+        raise TypeError("Length unavailable for streaming AnchorInterleavedDomainDataset.")
+
+    def __iter__(self) -> Iterator[Dict[str, Any]]:
+        self._ensure_areas()
+        sub_bs = max(1, self.bucket_batch_size) if self.bucket_batch_size > 1 else 0
+        ep_seed = self.seed + self._epoch * 1009
+        doc_cycle = 0
+        doc_it = _iter_shuffled_domain_lazy(
+            self.doc_dataset, ep_seed, self.shuffle_buffer, bucket_batch_size=sub_bs, areas=self._doc_areas
+        )
+        scene_it = _iter_shuffled_domain_lazy(
+            self.scene_dataset, ep_seed + 1, self.shuffle_buffer, bucket_batch_size=sub_bs, areas=self._scene_areas
+        )
+
+        emitted_global = 0
+        unskipped_idx = 0
+        remaining_skip = self._skip_samples
+        worker_info = get_worker_info()
+        worker_id = worker_info.id if worker_info is not None else 0
+        num_workers = worker_info.num_workers if worker_info is not None else 1
+        period = self.scene_per_doc + 1
+        pending_scene = None
+
+        while True:
+            is_doc_turn = (emitted_global % period) == 0
+            if is_doc_turn:
+                # Ensure a scene item still remains before emitting another doc anchor
+                try:
+                    pending_scene = next(scene_it)
+                except StopIteration:
+                    break
+                try:
+                    getter = next(doc_it)
+                except StopIteration:
+                    doc_cycle += 1
+                    doc_it = _iter_shuffled_domain_lazy(
+                        self.doc_dataset,
+                        ep_seed + doc_cycle * 37,
+                        self.shuffle_buffer,
+                        bucket_batch_size=sub_bs,
+                        areas=self._doc_areas,
+                    )
+                    try:
+                        getter = next(doc_it)
+                    except StopIteration:
+                        break
+            elif pending_scene is not None:
+                getter = pending_scene
+                pending_scene = None
+            else:
+                try:
+                    getter = next(scene_it)
+                except StopIteration:
+                    break
+
+            emitted_global += 1
+            if remaining_skip > 0:
+                remaining_skip -= 1
+                continue
+
+            if num_workers <= 1 or (unskipped_idx % num_workers) == worker_id:
+                yield getter()
+            unskipped_idx += 1
+
+
 def decode_image_payload(image_payload) -> Image.Image:
     """Helper to convert HF image bytes or PIL object into an RGB PIL Image."""
     if isinstance(image_payload, Image.Image):

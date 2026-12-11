@@ -43,7 +43,7 @@ from _eval_common import (  # noqa: E402
     resolve_run_with_fallback,
 )
 
-DEFAULT_EXPS = ["Z0", "B1", "B2", "B3", "B4", "B5", "M1", "M2", "M3"]
+DEFAULT_EXPS = ["Z0", "B1", "B2", "B3", "B4", "B5", "B6", "B6_soft", "M1", "M1_hard", "M2", "M3"]
 
 QUESTION_PREFIXES = ("what", "how_many_much", "who", "where", "when", "boolean", "other")
 ANSWER_TYPES = ("numeric", "boolean", "short_1_2_words", "long_3plus_words")

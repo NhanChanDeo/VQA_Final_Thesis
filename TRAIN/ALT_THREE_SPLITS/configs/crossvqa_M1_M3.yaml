@@ -26,19 +26,41 @@ training:
   seeds: [42, 123, 999]
 
 methods:
-  M1:
-    description: "Dual Domain-Specific LoRA (A_doc, A_scene) + Visual Soft Gating Router"
+  B6:
+    description: "Independent Dual-LoRA (B2 Doc + B1 Scene) + Hard Domain Router Baseline"
+    routing_mode: "hard"
     router_tau: 1.0
-    lambda_gate: 0.1
+    lambda_gate: 1.0
+    gate_label_smoothing: 0.0
     lambda_align: 0.0
     align_type: "none"
     align_adapter_rank: 0
-    stage1_doc_epochs: 1
+    init_doc_from_b2: true
+    init_scene_from_b1: true
+    train_router_only: true
+    router_train_epochs: 1
+    router_max_train_steps: 200
+
+  M1:
+    description: "Dual Domain-Specific LoRA (A_doc, A_scene) + Visual Soft Gating Router"
+    routing_mode: "soft"
+    router_tau: 1.0
+    lambda_gate: 0.05
+    gate_label_smoothing: 0.08
+    gate_class_weights: [2.0, 0.5]
+    lambda_align: 0.0
+    align_type: "none"
+    align_adapter_rank: 0
+    stage1_doc_epochs: 2
+    init_doc_from_b2: true
+    warm_start_scene_from_doc: true
     stage2_transfer_epochs: 2
+    doc_anchor_ratio: 0.25
     freeze_doc_in_stage2: true
 
+  # Prototypes preserved for unit-test compatibility (excluded from primary experimental scope):
   M2:
-    description: "M1 + Cross-Domain Feature Alignment (Multi-Kernel RBF MMD default; InfoNCE ablation)"
+    description: "[Prototype] M1 + Cross-Domain Feature Alignment (Multi-Kernel RBF MMD / InfoNCE)"
     router_tau: 1.0
     lambda_gate: 0.1
     lambda_align: 0.1
@@ -46,19 +68,21 @@ methods:
     align_adapter_rank: 64
     mmd_sigmas: [0.5, 1.0, 2.0, 4.0, 8.0]
     queue_size: 256
-    stage1_doc_epochs: 1
+    stage1_doc_epochs: 2
+    init_doc_from_b2: true
     stage2_transfer_epochs: 2
     freeze_doc_in_stage2: true
 
   M3:
-    description: "M2 + Curriculum Pseudo-Domains (3D homography + shadow + blur)"
+    description: "[Prototype] M2 + Curriculum Pseudo-Domains (3D homography + shadow + blur)"
     router_tau: 1.0
     lambda_gate: 0.1
     lambda_align: 0.1
     align_type: "mmd"
     align_adapter_rank: 64
     queue_size: 256
-    stage1_doc_epochs: 1
+    stage1_doc_epochs: 2
+    init_doc_from_b2: true
     stage2_curriculum_epochs: 1
     curriculum_severity_start: 0.2
     curriculum_severity_end: 1.0

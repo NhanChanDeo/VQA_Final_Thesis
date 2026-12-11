@@ -420,6 +420,8 @@ import yaml
 _t0 = time.perf_counter()
 
 _exp = globals().get("EXP", "__DEFAULT_EXP__")
+if "RUN_QUEUE" in globals() and globals().get("RUN_QUEUE"):
+    _exp = globals()["RUN_QUEUE"][-1]
 _model = globals().get("MODEL_KEY", "smolvlm_500m")
 _seed = int(globals().get("SEED", 42))
 _ocr_tag = "_ocr" if globals().get("INCLUDE_OCR", False) else ""
@@ -431,6 +433,7 @@ _folder_map = {
     "B3": "B3_joint",
     "B4": "B4_seq_doc2text",
     "B5": "B5_seq_text2doc",
+    "B6": "B6_ind_dual_hard",
     "M1": "M1_dual_lora",
     "M2": "M2_dual_lora_align",
     "M3": "M3_curriculum",
@@ -601,7 +604,7 @@ def _make_sync_cell_for_spec(spec: Dict) -> str:
     if fname.startswith("03_B4"):
         return _make_train_inspect_sync_cell("B4")
     if fname.startswith("04_M1"):
-        return _make_train_inspect_sync_cell("M2")
+        return _make_train_inspect_sync_cell("M1")
     return _make_train_inspect_sync_cell("B1")
 
 CELL_AUTO_DISCONNECT = """# ==============================================================================
@@ -686,10 +689,10 @@ NOTEBOOK_SPECS: List[Dict] = [
         "needs_umap": True,
         "include_train_shards": False,
         "include_test_shards": False,
-        "title": "# 00 — Z0 Zero-Shot Benchmark & Phase A8/A9 Domain Gap Diagnostics\n\n"
-                 "Evaluates the frozen backbone (`HuggingFaceTB/SmolVLM-500M-Base` primary, `SmolVLM-Base` 2B scale control, `Qwen/Qwen2-VL-2B` cross-arch anchor) "
-                 "on `NEW_validation` (default, or `NEW_validation` + `NEW_test`), generates deduplicated 2D UMAP projections (A8), "
-                 "and computes balanced RKHS MMD & 5-fold Proxy $\\mathcal{A}$-distance (A9). Supports fast subset or domain-gap-only runs.",
+        "title": "# 00 — Z0 Zero-Shot Benchmark & Phase A8/A9 Domain Gap Diagnostics (`SmolVLM-500M` on `NEW_validation`)\n\n"
+                 "Evaluates the frozen primary backbone (`HuggingFaceTB/SmolVLM-500M-Base`) strictly on `NEW_validation` "
+                 "(no pretraining contamination/purity inference), generates deduplicated 2D UMAP projections (A8), "
+                 "and computes balanced RKHS MMD & 5-fold Proxy $\\mathcal{A}$-distance (A9). Supports fast domain-gap-only runs.",
         "run_code": """# ==============================================================================
 # 4. RUN Z0 ZERO-SHOT + PHASE A8 UMAP + PHASE A9 MMD / PROXY A-DISTANCE
 # ==============================================================================
@@ -699,15 +702,13 @@ import time
 import traceback
 from pathlib import Path
 import torch
-from huggingface_hub import snapshot_download
 
-MODEL_KEY = "smolvlm_500m"            # Primary: "smolvlm_500m" | Scale 2B: "smolvlm_base" | Cross-Arch: "qwen2_vl_2b"
+MODEL_KEY = "smolvlm_500m"            # Strictly SmolVLM-500M-Base on NEW_validation
 HARDWARE_PROFILE = "auto"             # Options: "auto", "l4_24gb", "a100_40gb", "g4_96gb", "t4_16gb"
 
 # Execution Mode:
-#   - "val_and_domain_gap" (Default): Zero-shot VQA on NEW_validation + fused Phase A8/A9 Domain Gap
+#   - "val_and_domain_gap" (Default): Zero-shot VQA strictly on NEW_validation + Phase A8/A9 Domain Gap
 #   - "domain_gap_only"   (Fastest):  Skips VQA text generation & LLM layers; runs UMAP + MMD + Proxy-A on NEW_validation
-#   - "full_val_and_test" (Full):     Evaluates both NEW_validation and NEW_test + Domain Gap
 RUN_MODE = "val_and_domain_gap"
 
 DOMAIN_GAP_SAMPLES = 794              # Balanced unique image_ids/domain on NEW_validation (794 = max DocVQA unique pages)
@@ -715,27 +716,14 @@ MAX_EVAL_SAMPLES = None               # None = evaluate all NEW_validation queri
 
 if RUN_MODE == "domain_gap_only":
     EVAL_SPLITS = []
-elif RUN_MODE == "full_val_and_test":
-    EVAL_SPLITS = ["validation", "test"]
 else:
     EVAL_SPLITS = ["validation"]
-
-# Ensure test shards are synced if "test" split was requested
-if "test" in EVAL_SPLITS:
-    for _ds_name, _repo_id in [("docvqa", "gamusa/docvqa-canonical"), ("textvqa", "gamusa/textvqa-canonical")]:
-        _tdir = LOCAL_DATA_DIR / _ds_name
-        if not any((_tdir / "data").glob("test-*.parquet")):
-            print(f"Syncing test shards for {_ds_name}...")
-            snapshot_download(
-                repo_id=_repo_id, repo_type="dataset", revision="three-splits",
-                allow_patterns=["data/test-*.parquet"], local_dir=str(_tdir),
-                max_workers=8, token=os.environ.get("HF_TOKEN"),
-            )
 
 cmd = [
     sys.executable, "TRAIN/ALT_THREE_SPLITS/scripts/run_z0_domain_gap.py",
     "--model", MODEL_KEY,
     "--hardware_profile", HARDWARE_PROFILE,
+    "--domain_gap_split", "validation",
     "--domain_gap_samples", str(DOMAIN_GAP_SAMPLES),
     "--local_data_dir", str(LOCAL_DATA_DIR),
 ]
@@ -944,11 +932,13 @@ finally:
         "filename": "04_M1_M3_CrossVQA_Proposed.ipynb",
         "needs_umap": False,
         "include_train_shards": True,
-        "include_test_shards": False,
-        "title": "# 04 — Proposed CrossVQA Architectures (`M1` Dual-LoRA, `M2` + Alignment, `M3` + Curriculum)\n\n"
-                 "Executes the proposed CrossVQA multi-stage pipeline with Dual Domain-Specific LoRA adapters, Visual Soft Gating Router, Multi-Kernel RBF MMD (or InfoNCE ablation), and M3 Homography Curriculum.",
+        "include_test_shards": True,
+        "title": "# 04 — CrossVQA Independent Dual-LoRA Hard Router (`B6`) & Proposed Dual-LoRA + Soft Router (`M1`)\n\n"
+                 "Prioritized thesis pipeline: trains `B6` (independent `B2` Doc + `B1` Scene LoRAs + Hard Router) and `M1` "
+                 "(Dual Domain-Specific LoRA + Soft Router initialized from `B2` with 1:4 Doc anchor replay), then evaluates "
+                 "`B6`, `B6_soft`, `M1`, and `M1_hard` on `NEW_validation` and held-out `NEW_test`. (`M2`/`M3` prototypes omitted from GPU run queue per final scope.)",
         "run_code": """# ==============================================================================
-# 4. RUN PROPOSED CROSSVQA (M1, M2, OR M3)
+# 4. RUN B6 (HARD ROUTER) & M1 (PROPOSED DUAL-LORA + SOFT ROUTER) + EVAL
 # ==============================================================================
 import sys
 import shutil
@@ -957,44 +947,86 @@ import traceback
 from pathlib import Path
 import torch
 
-EXP = "M2"                       # "M1" | "M2" | "M3"
-MODEL_KEY = "smolvlm_500m"       # Primary: "smolvlm_500m" | Scale 2B: "smolvlm_base" | Cross-Arch: "qwen2_vl_2b"
+RUN_QUEUE = ["B6", "M1"]         # Prioritized order: B6 (~40m L4) -> M1 (~8-10h L4 / ~4-5h A100)
+EXP = RUN_QUEUE[-1]              # Track primary target for downstream inspection cell
+MODEL_KEY = "smolvlm_500m"
 HARDWARE_PROFILE = "auto"        # Options: "auto", "l4_24gb", "a100_40gb", "g4_96gb", "t4_16gb"
 SEED = 42
-ALIGN_TYPE = "mmd"               # "mmd" (default) or "infonce" (ablation)
-INCLUDE_OCR = False              # True for Track B Given-OCR ablation on M2
-SKIP_STAGE1_IF_CACHED = True     # Reuses M_stage1_doc checkpoint across M1/M2/M3
+ALIGN_TYPE = "none"
+INCLUDE_OCR = False
+SKIP_STAGE1_IF_CACHED = True     # Initializes A_doc (and warm-starts M1 A_scene) directly from B2_source_only/best
+EVAL_AFTER_TRAIN = True          # Evaluates B6, B6_soft, M1, M1_hard on NEW_test & routing ablations on NEW_validation
 SAVE_EVERY_STEPS = 64
 MAX_TRAIN_STEPS = None
 MAX_EVAL_SAMPLES = None
 
-cmd = [
-    sys.executable, "TRAIN/ALT_THREE_SPLITS/scripts/run_crossvqa.py",
-    "--exp", EXP,
-    "--model", MODEL_KEY,
-    "--seed", str(SEED),
-    "--align_type", ALIGN_TYPE,
-    "--hardware_profile", HARDWARE_PROFILE,
-    "--local_data_dir", str(LOCAL_DATA_DIR),
-    "--hf_ckpt_repo", "gamusa/crossvqa-checkpoints",
-    "--save_every_steps", str(SAVE_EVERY_STEPS),
-    "--resume_from_hub",
-]
-if SKIP_STAGE1_IF_CACHED:
-    cmd.append("--skip_stage1")
-if GDRIVE_BACKUP_DIR:
-    cmd.extend(["--gdrive_backup_dir", GDRIVE_BACKUP_DIR])
-if INCLUDE_OCR:
-    cmd.append("--include_ocr")
-if MAX_TRAIN_STEPS is not None:
-    cmd.extend(["--max_train_steps", str(MAX_TRAIN_STEPS)])
-if MAX_EVAL_SAMPLES is not None:
-    cmd.extend(["--max_eval_samples", str(MAX_EVAL_SAMPLES)])
-
 _t0 = time.perf_counter()
 RUN_SUCCEEDED = False
 try:
-    run_streamed(cmd)
+    for _cur_exp in RUN_QUEUE:
+        EXP = _cur_exp
+        cmd = [
+            sys.executable, "TRAIN/ALT_THREE_SPLITS/scripts/run_crossvqa.py",
+            "--exp", _cur_exp,
+            "--model", MODEL_KEY,
+            "--seed", str(SEED),
+            "--align_type", ALIGN_TYPE,
+            "--hardware_profile", HARDWARE_PROFILE,
+            "--local_data_dir", str(LOCAL_DATA_DIR),
+            "--hf_ckpt_repo", "gamusa/crossvqa-checkpoints",
+            "--save_every_steps", str(SAVE_EVERY_STEPS),
+            "--resume_from_hub",
+        ]
+        if SKIP_STAGE1_IF_CACHED:
+            cmd.append("--skip_stage1")
+        if GDRIVE_BACKUP_DIR:
+            cmd.extend(["--gdrive_backup_dir", GDRIVE_BACKUP_DIR])
+        if INCLUDE_OCR:
+            cmd.append("--include_ocr")
+        if MAX_TRAIN_STEPS is not None:
+            cmd.extend(["--max_train_steps", str(MAX_TRAIN_STEPS)])
+        if MAX_EVAL_SAMPLES is not None:
+            cmd.extend(["--max_eval_samples", str(MAX_EVAL_SAMPLES)])
+        print(f"\\n>>> Executing {_cur_exp} ({MODEL_KEY}, seed={SEED})...")
+        run_streamed(cmd)
+
+    if EVAL_AFTER_TRAIN:
+        eval_test_cmd = [
+            sys.executable, "TRAIN/ALT_THREE_SPLITS/scripts/eval_test_checkpoints.py",
+            "--model", MODEL_KEY,
+            "--seed", str(SEED),
+            "--exps", "B6", "B6_soft", "M1", "M1_hard",
+            "--eval_split", "test",
+            "--hardware_profile", HARDWARE_PROFILE,
+            "--local_data_dir", str(LOCAL_DATA_DIR),
+            "--hf_ckpt_repo", "gamusa/crossvqa-checkpoints",
+            "--skip_missing",
+        ]
+        if GDRIVE_BACKUP_DIR:
+            eval_test_cmd.extend(["--gdrive_backup_dir", GDRIVE_BACKUP_DIR])
+        if MAX_EVAL_SAMPLES is not None:
+            eval_test_cmd.extend(["--max_eval_samples", str(MAX_EVAL_SAMPLES)])
+        print("\\n>>> Running NEW_test Evaluation (B6, B6_soft, M1, M1_hard)...")
+        run_streamed(eval_test_cmd)
+
+        eval_val_ablation_cmd = [
+            sys.executable, "TRAIN/ALT_THREE_SPLITS/scripts/eval_test_checkpoints.py",
+            "--model", MODEL_KEY,
+            "--seed", str(SEED),
+            "--exps", "B6_soft", "M1_hard",
+            "--eval_split", "validation",
+            "--hardware_profile", HARDWARE_PROFILE,
+            "--local_data_dir", str(LOCAL_DATA_DIR),
+            "--hf_ckpt_repo", "gamusa/crossvqa-checkpoints",
+            "--skip_missing",
+        ]
+        if GDRIVE_BACKUP_DIR:
+            eval_val_ablation_cmd.extend(["--gdrive_backup_dir", GDRIVE_BACKUP_DIR])
+        if MAX_EVAL_SAMPLES is not None:
+            eval_val_ablation_cmd.extend(["--max_eval_samples", str(MAX_EVAL_SAMPLES)])
+        print("\\n>>> Running NEW_validation Routing Ablation Evaluation (B6_soft, M1_hard)...")
+        run_streamed(eval_val_ablation_cmd)
+
     RUN_SUCCEEDED = True
 except Exception as exc:
     print(f"ERROR during {EXP} execution: {exc}")

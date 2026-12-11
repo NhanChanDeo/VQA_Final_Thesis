@@ -313,6 +313,8 @@ class CrossVQADualAdapterModel(nn.Module):
 
         self.context = DualLoRAContext()
         self.dual_layers: List[DualLoRALinear] = []
+        self.dual_layer_map: Dict[str, DualLoRALinear] = {}
+        self.routing_mode: Literal["soft", "hard", "uniform"] = "soft"
 
         # Inject DualLoRALinear into matching LLM projections
         targets_to_replace: List[Tuple[str, nn.Module]] = []
@@ -342,6 +344,7 @@ class CrossVQADualAdapterModel(nn.Module):
             )
             setattr(parent, attr, wrapped)
             self.dual_layers.append(wrapped)
+            self.dual_layer_map[full_name] = wrapped
 
         in_dim = router_in_dim or _infer_router_in_dim(self.backbone)
         if in_dim is None:
@@ -397,17 +400,24 @@ class CrossVQADualAdapterModel(nn.Module):
             pooled_vis.to(device=router_param.device, dtype=router_param.dtype)
         )
         if self._forced_domain_ids is not None:
-            forced = F.one_hot(self._forced_domain_ids.to(gate_weights.device), num_classes=2).to(
+            applied_weights = F.one_hot(self._forced_domain_ids.to(gate_weights.device), num_classes=2).to(
                 dtype=gate_weights.dtype
             )
-            self.context.set(forced)
+        elif self.routing_mode == "hard":
+            applied_weights = F.one_hot(gate_logits.argmax(dim=-1), num_classes=2).to(
+                dtype=gate_weights.dtype
+            )
+        elif self.routing_mode == "uniform":
+            applied_weights = torch.full_like(gate_weights, 0.5)
         else:
-            self.context.set(gate_weights)
+            applied_weights = gate_weights
+        self.context.set(applied_weights)
 
         self.last_routing_outputs = {
             "pooled_vis": pooled_vis,
             "gate_logits": gate_logits,
             "gate_weights": gate_weights,
+            "applied_weights": applied_weights,
         }
         if self.align_adapter is not None:
             if isinstance(output, tuple):
@@ -417,24 +427,111 @@ class CrossVQADualAdapterModel(nn.Module):
             return adapted
         return None
 
-    def set_trainable_stage(self, stage: Literal["doc_only", "scene_only_frozen_doc", "joint"]) -> None:
+    def set_routing_mode(self, mode: Literal["soft", "hard", "uniform"] = "soft") -> None:
+        if mode not in ("soft", "hard", "uniform"):
+            raise ValueError(f"Unsupported routing_mode '{mode}'. Expected 'soft', 'hard', or 'uniform'.")
+        self.routing_mode = mode
+
+    def set_trainable_stage(
+        self,
+        stage: Literal["doc_only", "scene_only_frozen_doc", "joint", "router_only"],
+        freeze_router: bool = False,
+    ) -> None:
         if stage == "doc_only":
             branch = "doc"
         elif stage == "scene_only_frozen_doc":
             branch = "scene"
         elif stage == "joint":
             branch = "both"
+        elif stage == "router_only":
+            branch = "none"
         else:
             raise ValueError(f"Unknown training stage: {stage}")
 
         for layer in self.dual_layers:
             layer.set_trainable_branch(branch)
         for p in self.router.parameters():
-            p.requires_grad = True
+            p.requires_grad = not freeze_router
         if self.align_adapter is not None:
             train_align = stage in ("scene_only_frozen_doc", "joint")
             for p in self.align_adapter.parameters():
                 p.requires_grad = train_align
+
+    def load_peft_into_branch(
+        self,
+        peft_ckpt_dir: str,
+        branch: Literal["doc", "scene"],
+    ) -> int:
+        """Imports a standard single-adapter PEFT checkpoint (e.g., B1 or B2) into branch 'doc' or 'scene'."""
+        if branch not in ("doc", "scene"):
+            raise ValueError(f"branch must be 'doc' or 'scene', got {branch!r}")
+        ckpt_path = Path(peft_ckpt_dir)
+        cfg_path = ckpt_path / "adapter_config.json"
+        if cfg_path.exists():
+            peft_cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+            peft_r = int(peft_cfg.get("r", self.lora_r))
+            peft_alpha = int(peft_cfg.get("lora_alpha", self.lora_alpha))
+            if peft_r != self.lora_r:
+                raise ValueError(f"PEFT rank {peft_r} != DualLoRA rank {self.lora_r}")
+            new_scaling = float(peft_alpha) / float(peft_r)
+            for layer in self.dual_layers:
+                layer.scaling = new_scaling
+
+        st_path = ckpt_path / "adapter_model.safetensors"
+        bin_path = ckpt_path / "adapter_model.bin"
+        if st_path.exists():
+            peft_sd = load_safetensors(str(st_path))
+        elif bin_path.exists():
+            peft_sd = torch.load(str(bin_path), map_location="cpu", weights_only=True)
+        else:
+            raise FileNotFoundError(f"No adapter_model.safetensors or adapter_model.bin in {ckpt_path}")
+
+        def _strip_peft_prefix(k: str) -> str:
+            for pref in ("base_model.model.", "base_model."):
+                if k.startswith(pref):
+                    k = k[len(pref):]
+            return k
+
+        matched_a = 0
+        matched_b = 0
+        with torch.no_grad():
+            for raw_k, tensor in peft_sd.items():
+                if ".lora_A." in raw_k:
+                    ab = "A"
+                    mod_name = _strip_peft_prefix(raw_k.split(".lora_A.")[0])
+                elif ".lora_B." in raw_k:
+                    ab = "B"
+                    mod_name = _strip_peft_prefix(raw_k.split(".lora_B.")[0])
+                else:
+                    continue
+
+                layer = self.dual_layer_map.get(mod_name)
+                if layer is None and mod_name.startswith("model."):
+                    layer = self.dual_layer_map.get(mod_name[len("model."):])
+                if layer is None and not mod_name.startswith("model."):
+                    layer = self.dual_layer_map.get("model." + mod_name)
+                if layer is None:
+                    continue
+
+                target_param = getattr(layer, f"lora_{ab}_{branch}").weight
+                if tuple(tensor.shape) != tuple(target_param.shape):
+                    raise ValueError(
+                        f"Shape mismatch loading {raw_k} ({tuple(tensor.shape)}) -> "
+                        f"{mod_name}.lora_{ab}_{branch} ({tuple(target_param.shape)})"
+                    )
+                target_param.copy_(tensor.to(device=target_param.device, dtype=target_param.dtype))
+                if ab == "A":
+                    matched_a += 1
+                else:
+                    matched_b += 1
+
+        if matched_a != len(self.dual_layer_map) or matched_b != len(self.dual_layer_map):
+            raise RuntimeError(
+                f"Incomplete PEFT branch '{branch}' import from {ckpt_path}: "
+                f"matched lora_A={matched_a}/{len(self.dual_layer_map)}, "
+                f"lora_B={matched_b}/{len(self.dual_layer_map)}"
+            )
+        return matched_a
 
     def forward(
         self,
@@ -503,11 +600,15 @@ class CrossVQADualAdapterModel(nn.Module):
         }
         (out_dir / "crossvqa_adapter_config.json").write_text(json.dumps(cfg, indent=2), encoding="utf-8")
 
-    def load_pretrained(self, load_directory: str) -> None:
+    def load_pretrained(self, load_directory: str, strict_router: bool = True) -> None:
         weights_path = Path(load_directory) / "dual_lora_weights.safetensors"
         loaded = load_safetensors(str(weights_path))
         # Allow loading Stage-1 (align_adapter_rank=0) checkpoints into M2/M3 (align_adapter_rank>0)
-        expected_core = {k for k in self._adapter_state_dict().keys() if not k.startswith("align_adapter.")}
+        expected_core = {
+            k
+            for k in self._adapter_state_dict().keys()
+            if not k.startswith("align_adapter.") and (strict_router or not k.startswith("router."))
+        }
         missing = sorted(expected_core - set(loaded.keys()))
         if missing:
             raise KeyError(f"Missing keys in Dual-LoRA checkpoint '{weights_path}': {missing[:5]}")

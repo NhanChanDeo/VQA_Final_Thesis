@@ -22,10 +22,10 @@ evaluation_results:
   splits:
     validation:
       docvqa_anls: 0.005939
-      docvqa_vqa_accuracy: 0.000424
+      docvqa_vqa_accuracy: 0.001061
       textvqa_anls: 0.268876
-      textvqa_vqa_accuracy: 0.19627
-      harmonic_mean: 0.011529
+      textvqa_vqa_accuracy: 0.209441
+      harmonic_mean: 0.01155
   domain_gap:
     n_doc: 794
     n_scene: 794

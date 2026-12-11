@@ -14,6 +14,7 @@ from .adapters import (
 from .augmentations import CurriculumPseudoDomainTransform
 from .collator import CrossVQADataCollator
 from .dataset import (
+    AnchorInterleavedDomainDataset,
     InterleavedCrossVQADataset,
     PairedDomainDataset,
     decode_image_payload,
@@ -32,6 +33,7 @@ from .metrics import (
     compute_transfer_gain,
     compute_vqa_accuracy,
     evaluate_predictions,
+    normalize_vqa_answer,
     save_predictions_jsonl,
     save_run_card,
 )
@@ -53,6 +55,7 @@ __all__ = [
     "decode_image_payload",
     "InterleavedCrossVQADataset",
     "PairedDomainDataset",
+    "AnchorInterleavedDomainDataset",
     "CrossVQADataCollator",
     "DualLoRAContext",
     "DualLoRALinear",
@@ -67,6 +70,7 @@ __all__ = [
     "CurriculumPseudoDomainTransform",
     "compute_anls",
     "compute_vqa_accuracy",
+    "normalize_vqa_answer",
     "evaluate_predictions",
     "compute_transfer_gain",
     "compute_forgetting_rate",

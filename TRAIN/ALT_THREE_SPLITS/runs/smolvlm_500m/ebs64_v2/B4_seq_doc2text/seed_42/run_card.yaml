@@ -24,11 +24,11 @@ training:
   elapsed_sec: 37932.48
 evaluation_results:
   docvqa_anls: 0.572622
-  docvqa_vqa_accuracy: 0.172026
+  docvqa_vqa_accuracy: 0.316354
   textvqa_anls: 0.738734
-  textvqa_vqa_accuracy: 0.587646
-  harmonic_mean: 0.580037
-  selection_score: 0.587646
+  textvqa_vqa_accuracy: 0.585385
+  harmonic_mean: 0.578933
+  selection_score: 0.585385
 meta:
   stage1_adapter_used: TRAIN/ALT_THREE_SPLITS/runs/smolvlm_500m/ebs64_v2/B2_source_only/seed_42/checkpoints/best
   resumed_from: null

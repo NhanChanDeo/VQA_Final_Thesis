@@ -28,7 +28,10 @@ EXP_FOLDER_MAP: Dict[str, str] = {
     "B3": "B3_joint",
     "B4": "B4_seq_doc2text",
     "B5": "B5_seq_text2doc",
+    "B6": "B6_ind_dual_hard",
+    "B6_soft": "B6_ind_dual_soft",
     "M1": "M1_dual_lora",
+    "M1_hard": "M1_dual_lora_hard",
     "M2": "M2_dual_lora_align",
     "M3": "M3_curriculum",
 }

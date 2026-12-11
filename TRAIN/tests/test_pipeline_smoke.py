@@ -21,6 +21,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from TRAIN.src import (
+    AnchorInterleavedDomainDataset,
     CheckpointManager,
     CrossDomainInfoNCELoss,
     CrossVQADataCollator,
@@ -40,6 +41,7 @@ from TRAIN.src import (
     compute_rkhs_mmd,
     compute_transfer_gain,
     compute_vqa_accuracy,
+    normalize_vqa_answer,
     resolve_hardware_profile,
     run_evaluation,
     save_run_card,
@@ -405,7 +407,12 @@ def test_curriculum_transform_determinism_and_rgb():
 
 def test_metrics_hardware_checkpoint_and_trainer_e2e(tmp_path):
     assert compute_anls("Acme Inc.", ["acme inc."]) == pytest.approx(1.0)
-    assert compute_vqa_accuracy("red", ["red", "red", "blue", "green"]) == pytest.approx(2.0 / 3.0)
+    # Official VQA v2 / TextVQA EvalAI normalization + LOO across all annotators:
+    # For ["red", "red", "blue", "green"]: leaving out "red" -> 1/3 twice, leaving out others -> 2/3 twice => avg 0.5
+    assert compute_vqa_accuracy("red", ["red", "red", "blue", "green"]) == pytest.approx(0.5)
+    assert compute_vqa_accuracy("a three.", ["3"] * 10) == pytest.approx(1.0)
+    assert normalize_vqa_answer("1,000 doesnt work!") == "1000 doesn't work"
+    assert compute_vqa_accuracy("red", ["red"] * 3 + ["blue"] * 7) == pytest.approx(0.9)
     assert compute_transfer_gain(0.62, 0.58) == pytest.approx(0.04)
     assert compute_forgetting_rate(0.75, 0.72) == pytest.approx(0.03)
 
@@ -906,7 +913,7 @@ def test_hardware_profiles_effective_bs64_parity():
         assert yaml_p["per_device_train_batch_size"] * yaml_p["gradient_accumulation_steps"] == 64
 
     assert base_cfg["checkpoints"]["checkpoint_namespace"] == "ebs64_v2"
-    assert m_cfg["checkpoints"]["checkpoint_namespace"] == "ebs64"
+    assert m_cfg["checkpoints"]["checkpoint_namespace"] == "ebs64_v2"
     for cfg in (base_cfg, m_cfg):
         assert cfg["checkpoints"]["save_every_steps"] == 64
         assert cfg["training"]["effective_batch_size"] == 64
@@ -1610,5 +1617,138 @@ def test_best_epoch_preds_preserved_when_later_epoch_worse(tmp_path):
     summary = trainer.fit(ds, epochs=2, batch_size=4, eval_fn=_eval_fn, seed=42)
     assert summary["best_metrics"]["selection_score"] == 0.80
     assert json.loads((run_dir / "preds_validation_docvqa.jsonl").read_text(encoding="utf-8").strip())["epoch"] == 1
+
+
+def test_b6_m1_routing_peft_import_anchor_dataset_and_cluster_perm(tmp_path):
+    """Covers B6 hard router training, PEFT branch import, AnchorInterleavedDomainDataset, and cluster permutation."""
+    from peft import LoraConfig, get_peft_model
+
+    # 1. Build standalone PEFT checkpoints mimicking B2 (doc) and B1 (scene)
+    from peft import get_peft_model_state_dict
+    from safetensors.torch import save_file as save_safetensors
+
+    base_b2 = _TinyVLMWithLinearConnector(hidden_dim=16, vocab_size=128)
+    lcfg = LoraConfig(r=4, lora_alpha=8, target_modules=["q_proj", "v_proj"], lora_dropout=0.0, bias="none")
+    peft_b2 = get_peft_model(base_b2, lcfg)
+    for k, p in peft_b2.named_parameters():
+        if "lora_B" in k:
+            with torch.no_grad():
+                p.fill_(0.15)
+    b2_dir = tmp_path / "b2_best"
+    b2_dir.mkdir(parents=True, exist_ok=True)
+    save_safetensors(get_peft_model_state_dict(peft_b2), str(b2_dir / "adapter_model.safetensors"))
+    (b2_dir / "adapter_config.json").write_text(json.dumps({"r": 4, "lora_alpha": 8}), encoding="utf-8")
+
+    base_b1 = _TinyVLMWithLinearConnector(hidden_dim=16, vocab_size=128)
+    peft_b1 = get_peft_model(base_b1, lcfg)
+    for k, p in peft_b1.named_parameters():
+        if "lora_B" in k:
+            with torch.no_grad():
+                p.fill_(-0.25)
+    b1_dir = tmp_path / "b1_best"
+    b1_dir.mkdir(parents=True, exist_ok=True)
+    save_safetensors(get_peft_model_state_dict(peft_b1), str(b1_dir / "adapter_model.safetensors"))
+    (b1_dir / "adapter_config.json").write_text(json.dumps({"r": 4, "lora_alpha": 8}), encoding="utf-8")
+
+    # 2. Import B2 into doc and B1 into scene inside CrossVQADualAdapterModel
+    backbone = _TinyVLMWithLinearConnector(hidden_dim=16, vocab_size=128)
+    dual = CrossVQADualAdapterModel(
+        backbone=backbone,
+        target_modules=["q_proj", "v_proj"],
+        lora_r=4,
+        lora_alpha=8,
+        lora_dropout=0.0,
+        projector_module_name="connector",
+    )
+    n_doc = dual.load_peft_into_branch(str(b2_dir), branch="doc")
+    n_sc = dual.load_peft_into_branch(str(b1_dir), branch="scene")
+    assert n_doc == len(dual.dual_layers) and n_sc == len(dual.dual_layers)
+    assert all(torch.allclose(l.lora_B_doc.weight, torch.full_like(l.lora_B_doc.weight, 0.15)) for l in dual.dual_layers)
+    assert all(torch.allclose(l.lora_B_scene.weight, torch.full_like(l.lora_B_scene.weight, -0.25)) for l in dual.dual_layers)
+
+    # 3. B6 router_only mode + hard routing discrete gate selection + grad-safe trainer
+    dual.set_routing_mode("hard")
+    dual.set_trainable_stage("router_only")
+    for l in dual.dual_layers:
+        assert not l.lora_A_doc.weight.requires_grad
+        assert not l.lora_B_scene.weight.requires_grad
+    assert any(p.requires_grad for p in dual.router.parameters())
+
+    doc_items = [
+        {"sample_id": f"d{i}", "domain_type": "document_text", "image": Image.new("RGB", (16, 16)), "question": "dq?", "answers": ["a"]}
+        for i in range(4)
+    ]
+    sc_items = [
+        {"sample_id": f"s{i}", "domain_type": "scene_text", "image": Image.new("RGB", (16, 16)), "question": "sq?", "answers": ["b"]}
+        for i in range(8)
+    ]
+    anchor_ds = AnchorInterleavedDomainDataset(doc_items, sc_items, scene_per_doc=4, seed=42)
+    yielded = list(anchor_ds)
+    assert len(yielded) == 10  # 2 doc anchors + 8 scene samples
+    assert sum(1 for r in yielded if r["domain_type"] == "scene_text") == 8
+    assert sum(1 for r in yielded if r["domain_type"] == "document_text") == 2
+
+    proc = _DummyProcessor(with_chat_template=False)
+    trainer = CrossVQATrainer(
+        model=dual,
+        processor=proc,
+        run_dir=str(tmp_path / "b6_run"),
+        model_type="smolvlm",
+        device="cpu",
+        lr=1e-3,
+        gradient_accumulation_steps=1,
+        optim_name="adamw",
+        lambda_gate=1.0,
+        gate_label_smoothing=0.05,
+        disable_gen_loss=True,
+    )
+    summary_b6 = trainer.fit(anchor_ds, epochs=1, batch_size=2, seed=42)
+    assert summary_b6["opt_steps"] == 5
+
+    # Verify hard vs soft routing output difference
+    ids = torch.randint(0, 100, (2, 6))
+    pix = torch.randn(2, 3, 16, 16)
+    with torch.no_grad():
+        dual.set_routing_mode("hard")
+        dual(input_ids=ids, pixel_values=pix)
+        aw_hard = dual.last_routing_outputs["applied_weights"]
+        assert torch.all((aw_hard == 0.0) | (aw_hard == 1.0))
+
+    # 4. Eval target alias mapping for B6, B6_soft, M1, M1_hard
+    scripts_dir = str(REPO_ROOT / "TRAIN/ALT_THREE_SPLITS/scripts")
+    eval_dir = str(REPO_ROOT / "EVALUATION/ALT_THREE_SPLITS")
+    for p in (scripts_dir, eval_dir):
+        if p not in sys.path:
+            sys.path.insert(0, p)
+    import eval_test_checkpoints as etc
+    import evaluate_statistical_suite as ess
+
+    tgts = etc.resolve_eval_targets(
+        exps=["B6", "B6_soft", "M1", "M1_hard"],
+        few_shot_pcts=[100],
+        runs_root=str(tmp_path / "runs"),
+        model="smolvlm_500m",
+        seed=42,
+        checkpoint_namespace="ebs64_v2",
+    )
+    tmap = {t["exp"]: t for t in tgts}
+    assert tmap["B6_soft"]["routing_mode"] == "soft"
+    assert "B6_ind_dual_hard" in str(tmap["B6_soft"]["ckpt_hf_subpath"])
+    assert tmap["M1_hard"]["routing_mode"] == "hard"
+    assert "M1_dual_lora/" in str(tmap["M1_hard"]["ckpt_hf_subpath"])
+
+    # 5. Cluster-level permutation honors shared group_key correlation
+    lookup = {f"x{i}": {"group_key": f"g{i // 4}"} for i in range(16)}
+    res_cl = ess.paired_permutation_test(
+        np.ones(16),
+        np.zeros(16),
+        n_permutations=200,
+        seed=42,
+        sample_ids=[f"x{i}" for i in range(16)],
+        manifest_lookup=lookup,
+    )
+    assert res_cl["n_clusters"] == 4
+    assert "cluster_p_value" in res_cl
+    assert res_cl["cluster_p_value"] > res_cl["sample_p_value"]
 
 

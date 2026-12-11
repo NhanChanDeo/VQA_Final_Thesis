@@ -575,24 +575,2232 @@ def validate_output_docx(orig_path: Path, new_path: Path, expected_new_images: i
         assert stale not in full_text, f"Stale placeholder still found: {stale}"
 
 
+def _find_table_by_text(doc: docx.document.Document, needle: str) -> Table:
+    """Locate the first table in document order containing `needle` anywhere in its cells or nested XML."""
+    NS_W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+    for tbl in doc.tables:
+        flat = "".join(t.text or "" for t in tbl._tbl.iter(f"{NS_W}t"))
+        if needle in flat:
+            return tbl
+    raise ValueError(f"Could not find table containing: {needle!r}")
+
+
+def _inline_omath(inner_xml: str):
+    return parse_xml(f'<m:oMath {_OMML_NS}>{inner_xml}</m:oMath>')
+
+
+def _replace_paragraph_rich(
+    p: Paragraph,
+    items: list,
+    size_pt: Optional[float] = 13.0,
+    align: Optional[int] = None,
+    space_before_pt: Optional[float] = None,
+    space_after_pt: Optional[float] = None,
+) -> None:
+    """
+    Replace paragraph runs/equations while keeping w:pPr and bookmarks intact, supporting:
+      - (text, bold, italic): standard Times New Roman w:r
+      - ("OMML", inner_omml_xml): native Cambria Math inline <m:oMath>
+      - ("HL", "[27]"): preserves an existing clickable <w:hyperlink> element by visible label
+    """
+    import copy
+
+    NS_W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+    NS_M = "{http://schemas.openxmlformats.org/officeDocument/2006/math}"
+    saved_hls = {}
+    for hl in p._p.findall(f"./{NS_W}hyperlink"):
+        lbl = "".join(t.text or "" for t in hl.iter(f"{NS_W}t")).strip()
+        if lbl and lbl not in saved_hls:
+            saved_hls[lbl] = copy.deepcopy(hl)
+
+    for child in list(p._p):
+        if child.tag in (f"{NS_W}r", f"{NS_M}oMath", f"{NS_M}oMathPara", f"{NS_W}hyperlink"):
+            p._p.remove(child)
+
+    for item in items:
+        if len(item) == 2 and item[0] == "OMML":
+            p._p.append(_inline_omath(item[1]))
+        elif len(item) == 2 and item[0] == "HL":
+            lbl = item[1]
+            if lbl in saved_hls:
+                p._p.append(saved_hls[lbl])
+            else:
+                run = p.add_run(lbl)
+                _set_run_font(run, size_pt=size_pt, bold=False, italic=False)
+        else:
+            text, is_bold, is_italic = item
+            run = p.add_run(text)
+            _set_run_font(run, size_pt=size_pt, bold=is_bold, italic=is_italic)
+
+    if align is not None:
+        p.alignment = align
+    if space_before_pt is not None:
+        p.paragraph_format.space_before = Pt(space_before_pt)
+    if space_after_pt is not None:
+        p.paragraph_format.space_after = Pt(space_after_pt)
+
+
+def _replace_paragraph_preserve_bookmarks(
+    p: Paragraph,
+    segments: List[Tuple[str, bool, bool]],
+    size_pt: Optional[float] = 13.0,
+    align: Optional[int] = None,
+    space_before_pt: Optional[float] = None,
+    space_after_pt: Optional[float] = None,
+) -> None:
+    """Replace runs & inline OMML children while keeping w:pPr and Word TOC bookmarks intact."""
+    _replace_paragraph_rich(
+        p,
+        segments,
+        size_pt=size_pt,
+        align=align,
+        space_before_pt=space_before_pt,
+        space_after_pt=space_after_pt,
+    )
+
+
+def _insert_heading_after(
+    anchor_p: Paragraph,
+    text: str,
+    level: int = 1,
+    space_before_pt: float = 12.0,
+    space_after_pt: float = 6.0,
+) -> Paragraph:
+    """Insert a styled Word Heading strictly complying with generate-doc-file.md typography rules."""
+    style_map = {1: "Heading 1", 2: "Heading 2", 3: "Heading 3", 4: "Heading 4"}
+    if level == 1:
+        size_pt, bold, italic, underline = 18.0, True, False, False
+        display_text = text.upper()
+    elif level == 2:
+        size_pt, bold, italic, underline = 16.0, True, False, False
+        display_text = text
+    elif level == 3:
+        size_pt, bold, italic, underline = 14.0, False, True, False
+        display_text = text
+    else:
+        size_pt, bold, italic, underline = 13.0, False, False, True
+        display_text = text
+
+    p = _insert_paragraph_after(
+        anchor_p,
+        segments=[(display_text, bold, italic)],
+        style=style_map.get(level, "Heading 1"),
+        size_pt=size_pt,
+        space_before_pt=space_before_pt,
+        space_after_pt=space_after_pt,
+    )
+    for r in p.runs:
+        r.underline = underline
+    return p
+
+
+def _update_toc_entry_title(p: Paragraph, new_title: str) -> None:
+    """Update visible title inside a Word TOC paragraph without breaking its w:hyperlink / PAGEREF."""
+    NS_W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+    hl = p._p.find(f"{NS_W}hyperlink")
+    if hl is not None:
+        first_run = hl.find(f"{NS_W}r")
+        if first_run is not None:
+            t_els = first_run.findall(f"{NS_W}t")
+            if t_els:
+                t_els[0].text = new_title
+                for extra in t_els[1:]:
+                    extra.text = ""
+                return
+    _replace_paragraph_runs(p, [(new_title, False, False)], size_pt=12.0)
+
+
+def _insert_static_toc_entry_after(anchor_p: Paragraph, title: str, page_placeholder: str = "2") -> Paragraph:
+    """Insert a TOC1 paragraph visually consistent with Word's static TOC entries."""
+    new_p_el = OxmlElement("w:p")
+    anchor_p._p.addnext(new_p_el)
+    p = Paragraph(new_p_el, anchor_p._parent)
+    try:
+        p.style = "toc 1"
+    except KeyError:
+        pass
+    r1 = p.add_run(title)
+    _set_run_font(r1, size_pt=12.0, bold=False, italic=False)
+    r_tab = p.add_run("\t")
+    _set_run_font(r_tab, size_pt=12.0, bold=False, italic=False)
+    r2 = p.add_run(page_placeholder)
+    _set_run_font(r2, size_pt=12.0, bold=False, italic=False)
+    return p
+
+
+# ---------------------------------------------------------------------------
+# Cambria Math OMML Equation Builders
+# ---------------------------------------------------------------------------
+_OMML_NS = 'xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+_CAMBRIA_RPR = '<w:rPr><w:rFonts w:ascii="Cambria Math" w:eastAsia="Cambria Math" w:hAnsi="Cambria Math" w:cs="Cambria Math"/></w:rPr>'
+_CTRL_PR = f"<m:ctrlPr>{_CAMBRIA_RPR}</m:ctrlPr>"
+
+
+def _m_r(txt: str, plain: bool = False) -> str:
+    esc = txt.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    mrpr = '<m:rPr><m:sty m:val="p"/></m:rPr>' if plain else ""
+    return f'<m:r>{mrpr}{_CAMBRIA_RPR}<m:t xml:space="preserve">{esc}</m:t></m:r>'
+
+
+def _m_ds(txt: str) -> str:
+    esc = txt.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    return f'<m:r><m:rPr><m:scr m:val="double-struck"/><m:sty m:val="p"/></m:rPr>{_CAMBRIA_RPR}<m:t>{esc}</m:t></m:r>'
+
+
+def _m_sub(base: str, sub: str) -> str:
+    return f"<m:sSub><m:sSubPr>{_CTRL_PR}</m:sSubPr><m:e>{base}</m:e><m:sub>{sub}</m:sub></m:sSub>"
+
+
+def _m_sup(base: str, sup: str) -> str:
+    return f"<m:sSup><m:sSupPr>{_CTRL_PR}</m:sSupPr><m:e>{base}</m:e><m:sup>{sup}</m:sup></m:sSup>"
+
+
+def _m_subsup(base: str, sub: str, sup: str) -> str:
+    return f"<m:sSubSup><m:sSubSupPr>{_CTRL_PR}</m:sSubSupPr><m:e>{base}</m:e><m:sub>{sub}</m:sub><m:sup>{sup}</m:sup></m:sSubSup>"
+
+
+def _m_frac(num: str, den: str) -> str:
+    return f"<m:f><m:fPr>{_CTRL_PR}</m:fPr><m:num>{num}</m:num><m:den>{den}</m:den></m:f>"
+
+
+def _m_delim(inner: str, beg: str = "(", end: str = ")") -> str:
+    return f'<m:d><m:dPr><m:begChr m:val="{beg}"/><m:endChr m:val="{end}"/>{_CTRL_PR}</m:dPr><m:e>{inner}</m:e></m:d>'
+
+
+def _m_nary(op: str, sub: str, sup: str, body: str) -> str:
+    sub_xml = f"<m:sub>{sub}</m:sub>" if sub else "<m:sub/>"
+    sup_xml = f"<m:sup>{sup}</m:sup>" if sup else "<m:sup/>"
+    hide_sup = "<m:supHide m:val=\"1\"/>" if not sup else ""
+    return f'<m:nary><m:naryPr><m:chr m:val="{op}"/><m:limLoc m:val="undOvr"/>{hide_sup}{_CTRL_PR}</m:naryPr>{sub_xml}{sup_xml}<m:e>{body}</m:e></m:nary>'
+
+
+def _m_acc(base: str, acc_char: str = "\u0302") -> str:
+    return f'<m:acc><m:accPr><m:chr m:val="{acc_char}"/>{_CTRL_PR}</m:accPr><m:e>{base}</m:e></m:acc>'
+
+
+def _m_bar(base: str) -> str:
+    return f'<m:bar><m:barPr><m:pos m:val="top"/>{_CTRL_PR}</m:barPr><m:e>{base}</m:e></m:bar>'
+
+
+def _build_omath_para(inner_xml: str):
+    return parse_xml(
+        f'<m:oMathPara {_OMML_NS}><m:oMathParaPr><m:jc m:val="center"/></m:oMathParaPr>'
+        f'<m:oMath>{inner_xml}</m:oMath></m:oMathPara>'
+    )
+
+
+def _replace_equation_table_cell(tbl: Table, row_idx: int, inner_omml_xml: str, eq_label: Optional[str] = None) -> None:
+    row = tbl.rows[row_idx]
+    p0 = row.cells[0].paragraphs[0]
+    for child in list(p0._p):
+        if not child.tag.endswith("pPr"):
+            p0._p.remove(child)
+    p0.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    p0._p.append(_build_omath_para(inner_omml_xml))
+    if eq_label is not None and len(row.cells) > 1:
+        _set_cell_text(row.cells[1], eq_label, bold=False, size_pt=12.0, align=WD_ALIGN_PARAGRAPH.RIGHT)
+
+
+def _insert_equation_table_after(
+    doc: docx.document.Document,
+    anchor_p: Paragraph,
+    inner_omml_xml: str,
+    eq_label: str,
+) -> Table:
+    """Create a borderless 2-column centered equation table matching existing report equations."""
+    tbl_xml = parse_xml(
+        f'<w:tbl {nsdecls("w")}>'
+        '  <w:tblPr>'
+        '    <w:tblW w:w="0" w:type="auto"/>'
+        '    <w:jc w:val="center"/>'
+        '    <w:tblLayout w:type="fixed"/>'
+        '  </w:tblPr>'
+        '  <w:tblGrid><w:gridCol w:w="7767"/><w:gridCol w:w="1020"/></w:tblGrid>'
+        '  <w:tr>'
+        '    <w:trPr><w:cantSplit/><w:jc w:val="center"/></w:trPr>'
+        '    <w:tc><w:tcPr><w:tcW w:w="7767" w:type="dxa"/>'
+        '      <w:tcMar><w:top w:w="25" w:type="dxa"/><w:left w:w="20" w:type="dxa"/><w:bottom w:w="25" w:type="dxa"/><w:right w:w="20" w:type="dxa"/></w:tcMar>'
+        '      <w:vAlign w:val="center"/></w:tcPr>'
+        '      <w:p><w:pPr><w:spacing w:before="40" w:after="80"/><w:jc w:val="center"/></w:pPr></w:p>'
+        '    </w:tc>'
+        '    <w:tc><w:tcPr><w:tcW w:w="1020" w:type="dxa"/>'
+        '      <w:tcMar><w:top w:w="25" w:type="dxa"/><w:left w:w="10" w:type="dxa"/><w:bottom w:w="25" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tcMar>'
+        '      <w:vAlign w:val="center"/></w:tcPr>'
+        '      <w:p><w:pPr><w:spacing w:before="40" w:after="80"/><w:jc w:val="right"/></w:pPr></w:p>'
+        '    </w:tc>'
+        '  </w:tr>'
+        '</w:tbl>'
+    )
+    anchor_p._p.addnext(tbl_xml)
+    tbl = Table(tbl_xml, anchor_p._parent)
+    _replace_equation_table_cell(tbl, 0, inner_omml_xml, eq_label)
+    return tbl
+
+
+def _postprocess_docx_zip(
+    docx_path: Path,
+    media_replacements: dict,
+    remove_wip_header: bool = False,
+) -> None:
+    """Update PNG media bytes + exact aspect ratios, enable Word updateFields, and optionally strip WIP header."""
+    import io
+    from lxml import etree as ET
+    from PIL import Image
+
+    tmp_path = docx_path.with_suffix(".tmp.docx")
+    NS_W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+    NS_WP = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+    NS_A = "http://schemas.openxmlformats.org/drawingml/2006/main"
+    NS_R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+
+    with zipfile.ZipFile(docx_path, "r") as zin:
+        # Resolve rIds whose Target matches any replaced media filename
+        rels_root = ET.fromstring(zin.read("word/_rels/document.xml.rels"))
+        rid_dims = {}
+        new_media_bytes = {}
+        for media_rel, src_file in media_replacements.items():
+            raw = src_file.read_bytes()
+            new_media_bytes[f"word/{media_rel}"] = raw
+            with Image.open(io.BytesIO(raw)) as im:
+                w_px, h_px = im.size
+            for el in rels_root:
+                if el.attrib.get("Target") == media_rel:
+                    rid_dims[el.attrib["Id"]] = (w_px, h_px)
+
+        doc_bytes = zin.read("word/document.xml")
+        doc_root = ET.fromstring(doc_bytes)
+        if rid_dims:
+            for inline in doc_root.iter(f"{{{NS_WP}}}inline"):
+                blip = inline.find(f".//{{{NS_A}}}blip")
+                if blip is None:
+                    continue
+                rid = blip.attrib.get(f"{{{NS_R}}}embed")
+                if rid not in rid_dims:
+                    continue
+                w_px, h_px = rid_dims[rid]
+                ext = inline.find(f"{{{NS_WP}}}extent")
+                if ext is not None and w_px > 0:
+                    cx = int(ext.attrib["cx"])
+                    cy = int(round(cx * (h_px / w_px)))
+                    ext.attrib["cy"] = str(cy)
+                    a_ext = inline.find(f".//{{{NS_A}}}ext")
+                    if a_ext is not None:
+                        a_ext.attrib["cx"] = str(cx)
+                        a_ext.attrib["cy"] = str(cy)
+        new_doc_bytes = ET.tostring(doc_root, encoding="utf-8", xml_declaration=True, standalone=True)
+
+        # Ensure <w:updateFields w:val="true"/> in word/settings.xml
+        settings_bytes = zin.read("word/settings.xml")
+        settings_root = ET.fromstring(settings_bytes)
+        if settings_root.find(f"{{{NS_W}}}updateFields") is None:
+            uf = ET.Element(f"{{{NS_W}}}updateFields")
+            uf.attrib[f"{{{NS_W}}}val"] = "true"
+            settings_root.insert(0, uf)
+        new_settings_bytes = ET.tostring(settings_root, encoding="utf-8", xml_declaration=True, standalone=True)
+
+        with zipfile.ZipFile(tmp_path, "w", zipfile.ZIP_DEFLATED) as zout:
+            for item in zin.infolist():
+                if item.filename in new_media_bytes:
+                    zout.writestr(item.filename, new_media_bytes[item.filename])
+                elif item.filename == "word/document.xml":
+                    zout.writestr(item.filename, new_doc_bytes)
+                elif item.filename == "word/settings.xml":
+                    zout.writestr(item.filename, new_settings_bytes)
+                elif remove_wip_header and item.filename.startswith("word/header") and item.filename.endswith(".xml"):
+                    h_root = ET.fromstring(zin.read(item.filename))
+                    full_hdr = "".join(t.text or "" for t in h_root.iter(f"{{{NS_W}}}t"))
+                    if "WIP" in full_hdr or "NOT FINAL" in full_hdr:
+                        for p_el in list(h_root.findall(f"{{{NS_W}}}p")):
+                            for r_el in list(p_el.findall(f"{{{NS_W}}}r")):
+                                p_el.remove(r_el)
+                        zout.writestr(item.filename, ET.tostring(h_root, encoding="utf-8", xml_declaration=True, standalone=True))
+                    else:
+                        zout.writestr(item.filename, zin.read(item.filename))
+                else:
+                    zout.writestr(item.filename, zin.read(item.filename))
+
+    tmp_path.replace(docx_path)
+
+
+def build_final_thesis_report(
+    input_path: Path,
+    output_path: Path,
+    remove_wip_header: bool = False,
+) -> Path:
+    """
+    Build the updated graduation thesis DOCX from `20261208 - 0221 - CrossVQAReport.docx`,
+    applying all 9 instructor review fixes, synced EvalAI+LOO & Cluster-Level stats,
+    200/200 visual error taxonomy + Partner Check Protocol, B6/M1 scoping, and formatting rules.
+    """
+    doc = docx.Document(str(input_path))
+    NS_W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+
+    # ------------------------------------------------------------------
+    # 1. Cover Page TABLE 01 (Point #9): Degree level & Execution period
+    # ------------------------------------------------------------------
+    t_cover2 = _find_table_by_text(doc, "LUẬN ÁN TỐT NGHIỆP")
+    for p_el in t_cover2._tbl.findall(f".//{NS_W}p"):
+        txt = "".join(t.text or "" for t in p_el.findall(f".//{NS_W}t")).strip()
+        if txt == "LUẬN ÁN TỐT NGHIỆP":
+            t_nodes = p_el.findall(f".//{NS_W}t")
+            t_nodes[0].text = "ĐỒ ÁN TỐT NGHIỆP ĐẠI HỌC"
+            for extra in t_nodes[1:]:
+                extra.text = ""
+    # Fill the empty right-hand cell adjacent to "Thời gian thực hiện đề tài"
+    for tr_el in t_cover2._tbl.findall(f".//{NS_W}tr"):
+        cells = tr_el.findall(f"./{NS_W}tc")
+        if len(cells) == 2:
+            left_txt = "".join(t.text or "" for t in cells[0].findall(f".//{NS_W}t")).strip()
+            if "Thời gian thực hiện" in left_txt:
+                p_right = Paragraph(cells[1].findall(f"./{NS_W}p")[0], t_cover2)
+                _replace_paragraph_runs(
+                    p_right,
+                    [("08/2026 – 12/2026", True, False)],
+                    size_pt=12.0,
+                    align=WD_ALIGN_PARAGRAPH.LEFT,
+                )
+    # Apply Times New Roman explicitly across TABLE 01 runs
+    for r_el in t_cover2._tbl.findall(f".//{NS_W}r"):
+        rPr = r_el.find(f"{NS_W}rPr")
+        if rPr is None:
+            rPr = OxmlElement("w:rPr")
+            r_el.insert(0, rPr)
+        rFonts = rPr.find(f"{NS_W}rFonts")
+        if rFonts is None:
+            rFonts = OxmlElement("w:rFonts")
+            rPr.insert(0, rFonts)
+        for attr in ("w:ascii", "w:hAnsi", "w:cs"):
+            rFonts.set(qn(attr), "Times New Roman")
+
+    # ------------------------------------------------------------------
+    # 2. Harmonize "Tôi" -> Group Voice & Insert Work Allocation + Abstracts (Point #9)
+    # ------------------------------------------------------------------
+    p_camdoan_1 = _find_paragraph_by_prefix(doc, "Tôi xin cam đoan")
+    _replace_paragraph_runs(
+        p_camdoan_1,
+        [
+            (
+                "Nhóm thực hiện (Trần Duy Tùng – B22DCKH117 và Hoàng Đức Tài – B22DCKH105) xin cam đoan rằng toàn bộ nội dung, số liệu kiểm tra dữ liệu, mã nguồn xử lý, kiến trúc mô hình và các kết quả thực nghiệm được trình bày trong Đồ án tốt nghiệp đại học này là kết quả nghiên cứu và thực hiện trung thực của nhóm dưới sự hướng dẫn khoa học của TS. Đào Thị Thúy Quỳnh. Mọi tài liệu tham khảo, bộ dữ liệu chuẩn nguồn mở (DocVQA, TextVQA), mô hình nền tảng nguồn mở (SmolVLM-500M-Base, Qwen2-VL-2B) và các công trình khoa học kế thừa đều được trích dẫn đầy đủ, trung thực và rõ ràng trong Danh mục tài liệu tham khảo.",
+                False,
+                False,
+            )
+        ],
+        size_pt=13.0,
+        space_after_pt=6,
+    )
+    p_camdoan_2 = _find_paragraph_by_prefix(doc, "Tôi xin hoàn toàn chịu trách nhiệm")
+    _replace_paragraph_runs(
+        p_camdoan_2,
+        [
+            (
+                "Chúng em xin hoàn toàn chịu trách nhiệm trước Hội đồng đánh giá Đồ án tốt nghiệp và Học viện Công nghệ Bưu chính Viễn thông về tính trung thực của các kết quả được công bố trong báo cáo này.",
+                False,
+                False,
+            )
+        ],
+        size_pt=13.0,
+        space_after_pt=6,
+    )
+    p_thanks_1 = _find_paragraph_by_prefix(doc, "Trong suốt quá trình học tập")
+    _replace_paragraph_runs(
+        p_thanks_1,
+        [
+            (
+                "Trong suốt quá trình học tập tại Học viện Công nghệ Bưu chính Viễn thông (PTIT) và thực hiện đề tài Đồ án tốt nghiệp theo định hướng nghiên cứu, chúng em đã nhận được sự chỉ bảo tận tình, sự hỗ trợ quý báu về chuyên môn cũng như tinh thần từ thầy cô, gia đình và bạn bè.",
+                False,
+                False,
+            )
+        ],
+        size_pt=13.0,
+        space_after_pt=6,
+    )
+    p_thanks_2 = _find_paragraph_by_prefix(doc, "Trước hết, tôi xin bày tỏ")
+    _replace_paragraph_runs(
+        p_thanks_2,
+        [
+            (
+                "Trước hết, nhóm thực hiện xin bày tỏ lòng biết ơn sâu sắc tới TS. Đào Thị Thúy Quỳnh đã định hướng đề tài, phản biện nghiêm túc về mặt phương pháp luận khoa học và tạo mọi điều kiện thuận lợi để nhóm hoàn thiện hệ thống chuẩn hóa dữ liệu chống rò rỉ cũng như khung thực nghiệm chuyển giao tri thức liên miền CrossVQA. Chúng em cũng xin chân thành cảm ơn các thầy cô giáo trong Khoa Công nghệ Thông tin, Học viện Công nghệ Bưu chính Viễn thông đã truyền đạt nền tảng kiến thức vững chắc trong suốt những năm đại học.",
+                False,
+                False,
+            )
+        ],
+        size_pt=13.0,
+        space_after_pt=6,
+    )
+    p_thanks_3 = _find_paragraph_by_prefix(doc, "Cuối cùng, tôi xin gửi lời cảm ơn")
+    _replace_paragraph_runs(
+        p_thanks_3,
+        [
+            (
+                "Cuối cùng, chúng em xin gửi lời cảm ơn tới gia đình và bạn bè đã luôn động viên, chia sẻ và đồng hành trong suốt quá trình thực hiện đồ án.",
+                False,
+                False,
+            )
+        ],
+        size_pt=13.0,
+        space_after_pt=6,
+    )
+
+    # Insert TÓM TẮT / ABSTRACT & BẢNG PHÂN CHIA CÔNG VIỆC after LỜI CẢM ƠN (right before MỤC LỤC)
+    p_h_tomtat = _insert_heading_after(p_thanks_3, "TÓM TẮT ĐỒ ÁN", level=1)
+    p_tomtat_vi = _insert_paragraph_after(
+        p_h_tomtat,
+        [
+            (
+                "Đồ án nghiên cứu bài toán chuyển giao tri thức liên miền cho mô hình Thị giác – Ngôn ngữ (VLM) từ ảnh tài liệu quét 2D (DocVQA) sang ảnh cảnh tự nhiên 3D (TextVQA) trên nền tảng gọn nhẹ HuggingFaceTB/SmolVLM-500M-Base (thuần 16-bit, không lượng tử hóa 4-bit). Nhóm chuẩn hóa 84 414 mẫu dữ liệu vào lược đồ 15 cột và thiết lập giao thức ALT_THREE_SPLITS triệt tiêu 0% rò rỉ trong phạm vi khóa tài liệu cha (ucsf_document_id — xử lý 523 bridge documents), khóa ảnh (image_id) và tương đồng thị giác pHash + DSU (d_H <= 3). Đánh giá trên tập kiểm thử độc lập NEW_test (3 671 DocVQA, 3 980 TextVQA) theo thước đo chuẩn EvalAIAnswerProcessor + 10-way Leave-One-Out và kiểm định hoán vị phân cụm (ucsf_document_id G = 602; image_id G = 2 537) khẳng định: (i) tách biệt miền tiềm ẩn rất mạnh (RKHS MMD = 0.9186, Proxy A-distance = 1.9924, 99.81% độ chính xác tuyến tính — H1); (ii) chuyển giao OOD dương từ B2 (39.77% vs Z0 24.08% TextVQA, p = 0.0002 — H2); (iii) tinh chỉnh tuần tự B4 đạt đỉnh 58.96% TextVQA (+4.28% TG, p = 0.0002) nhưng gây quên miền nguồn FR = +11.65% và bất đối xứng ngược chiều ở B5 (71.36% DocVQA — H3); (iv) bác bỏ Giả thuyết H4 về ưu thế đơn miền trong chế độ ít mẫu 1%–25% (-0.43% đến -2.30%, p = 0.0006 tại 25%), dù B4 giữ Harmonic Mean cao nhờ điểm tựa B2; và (v) huấn luyện gộp B3 (1 epoch) giảm quên còn FR = +4.44% nhưng chịu chuyển giao âm (-1.84% TextVQA, p = 0.0030) kèm chênh lệch ngân sách tiếp xúc 50% so với B4/B5 (H5). Nhóm hoàn thành gán nhãn trực quan toàn bộ 200/200 mẫu lỗi B4 (E3 65% DocVQA; E1 38% & E2 28% TextVQA) kèm bộ kiểm tra chéo mù đôi (Cohen's kappa), xây dựng ứng dụng Gradio/FastAPI DEMO/, đồng thời chuẩn bị baseline định tuyến cứng B6 (B2+B1) và kiến trúc đề xuất ưu tiên M1 (Dual-LoRA + Soft Router với 1:4 Document Anchor replay) cho lượt chạy GPU Colab tiếp theo (loại bỏ mở rộng đồng thời M2/M3 về dạng nguyên mẫu mã nguồn).",
+                False,
+                False,
+            )
+        ],
+        size_pt=13.0,
+        space_after_pt=8,
+    )
+    p_abs_lbl = _insert_paragraph_after(
+        p_tomtat_vi,
+        [("ABSTRACT", True, False)],
+        size_pt=14.0,
+        space_before_pt=8,
+        space_after_pt=4,
+    )
+    p_tomtat_en = _insert_paragraph_after(
+        p_abs_lbl,
+        [
+            (
+                "This thesis investigates cross-domain knowledge transfer for Vision-Language Models (VLMs) from 2D scanned documents (DocVQA) to 3D natural scene text (TextVQA) on compact pure 16-bit HuggingFaceTB/SmolVLM-500M-Base. We unify 84,414 labeled queries into a 15-column schema and establish ALT_THREE_SPLITS, achieving zero leakage within checked operational bounds across ucsf_document_id (resolving 523 bridge documents), image_id, and 64-bit pHash + DSU visual deduplication (d_H <= 3). Standardized held-out NEW_test evaluation (3,671 DocVQA; 3,980 TextVQA) using official EvalAIAnswerProcessor + 10-way Leave-One-Out VQA-Accuracy, cluster block-bootstrap 95% CIs, and cluster paired permutation tests (G = 602 documents; G = 2,537 images) yields five findings: (1) strong latent separation (MMD = 0.9186, Proxy A-distance = 1.9924, 99.81% linear probe — H1); (2) partial OOD transfer in B2 (39.77% vs. Z0 24.08% TextVQA, p = 0.0002 — H2); (3) sequential B4 achieves peak 58.96% TextVQA (+4.28% TG, p = 0.0002) with FR = +11.65% and strong directional asymmetry against B5 (71.36% DocVQA — H3); (4) refutation of Hypothesis H4 on 1%–25% few-shot TextVQA accuracy (-0.43% to -2.30%, p = 0.0006 at 25%), with Harmonic Mean gains driven solely by B2 retention; and (5) joint B3 (1 epoch) reduces forgetting to +4.44% but suffers -1.84% negative transfer on TextVQA (p = 0.0030) alongside a 0.5x per-domain exposure budget confound (H5). We complete full visual inspection of all 200/200 stratified B4 failures with a double-blind partner review kit, deploy a 4-tab Gradio + 7-endpoint FastAPI DEMO/, and configure Independent Dual-LoRA Hard Router (B6) alongside Anchor-Stabilized Soft-Router Dual-LoRA (M1) for GPU execution while scoping M2/M3 and Given-OCR as unverified unit-tested prototypes.",
+                False,
+                False,
+            )
+        ],
+        size_pt=13.0,
+        space_after_pt=8,
+    )
+
+    p_h_work = _insert_heading_after(p_tomtat_en, "BẢNG PHÂN CHIA CÔNG VIỆC", level=1)
+    p_work_intro = _insert_paragraph_after(
+        p_h_work,
+        [
+            (
+                "Đề tài được thực hiện bởi Nhóm thực hành 10 gồm hai thành viên dưới sự hướng dẫn trực tiếp của TS. Đào Thị Thúy Quỳnh. Phân công nhiệm vụ và tỷ trọng đóng góp thực tế được tổng hợp minh bạch tại Bảng 0.0:",
+                False,
+                False,
+            )
+        ],
+        size_pt=13.0,
+        space_after_pt=6,
+    )
+    p_cap_work = _insert_paragraph_after(
+        p_work_intro,
+        [("Bảng 0.0:", True, False), (" Phân chia công việc và đóng góp của các thành viên (Nhóm 10)", False, False)],
+        size_pt=12.5,
+        align=WD_ALIGN_PARAGRAPH.CENTER,
+        space_before_pt=4,
+        space_after_pt=4,
+    )
+    _insert_table_after(
+        doc,
+        p_cap_work,
+        headers=["Thành viên (MSSV)", "Phụ trách kỹ thuật & Thực nghiệm", "Nội dung báo cáo & Sản phẩm", "Đóng góp"],
+        rows=[
+            [
+                "Trần Duy Tùng\n(B22DCKH117)",
+                "Thiết kế lược đồ 15 cột & chuẩn hóa Parquet trên HF Hub; phân tích EDA khoảng cách miền 84 414 mẫu; thuật toán chống rò rỉ ALT_THREE_SPLITS & pHash + DSU; thiết kế kiến trúc TRAIN/src (Dual-LoRA, B6 Hard Router, M1 Soft Router + Anchor replay, nguyên mẫu M2/M3) và thực nghiệm Z0 / B1–B5 trên Colab.",
+                "Mở đầu, Chương 1, Chương 2, Mục 3.1 & 3.2, Kết luận; quản lý kho mã nguồn GitHub & cấu hình huấn luyện (TRAIN/, DATA_PIPELINE/).",
+                "50%",
+            ],
+            [
+                "Hoàng Đức Tài\n(B22DCKH105)",
+                "Chuẩn hóa thước đo EvalAI + 10-way LOO & bộ kiểm định thống kê phân cụm (Block Bootstrap & Cluster Permutation); trực quan hóa biểu đồ công bố; hoàn thiện phân tích lỗi 200 mẫu (E1–E7) & quy trình kiểm tra mù đôi; phát triển ứng dụng DEMO/ (Gradio 4 tab, FastAPI 7 endpoint, Docker/pytest).",
+                "Tóm tắt (VI/EN), Bảng phân chia công việc, Mục 3.3 Phân tích lỗi, Toàn bộ Chương 4 (DEMO) & chuẩn hóa định dạng, OMML, danh mục báo cáo.",
+                "50%",
+            ],
+        ],
+        col_widths_inches=[1.45, 2.35, 1.95, 0.75],
+    )
+
+    # ------------------------------------------------------------------
+    # 3. TOC, Heading Dots, Terminologies, Lists of Tables/Figures (Point #9)
+    # ------------------------------------------------------------------
+    # Fix Heading 2 trailing dots across Chapters 3 & 4 (keep bookmark elements inside headings!)
+    h2_dot_fixes = [
+        ("3.2. Kịch bản thực nghiệm", "3.2 Kịch bản thực nghiệm và kết quả đánh giá định lượng"),
+        ("3.3.  Phân tích định tính", "3.3 Phân tích định tính và phân loại lỗi"),
+        ("3.4. Tiểu kết chương 3", "3.4 Tiểu kết chương 3"),
+        ("4.1. Kiến trúc hệ thống minh họa", "4.1 Kiến trúc hệ thống minh họa hỏi đáp trực quan liên miền"),
+        ("4.2. Giao diện tương tác", "4.2 Giao diện tương tác và minh họa kết quả thử nghiệm"),
+        ("4.3. Tiểu kết chương 4", "4.3 Tiểu kết chương 4"),
+    ]
+    for old_pref, new_txt in h2_dot_fixes:
+        p_h2 = _find_paragraph_by_prefix(doc, old_pref, start_idx=150)
+        _replace_paragraph_preserve_bookmarks(p_h2, [(new_txt, True, False)], size_pt=16.0)
+
+    # Update Heading 3 titles (2.3.1, 3.2.1, 3.2.3.1) removing purity/contamination wording
+    p_h_231 = _find_paragraph_by_prefix(doc, "2.3.1 Lựa chọn mô hình nền tảng", start_idx=150)
+    _replace_paragraph_preserve_bookmarks(
+        p_h_231,
+        [("2.3.1 Lựa chọn mô hình nền tảng SmolVLM-500M-Base và đánh giá mức neo Zero-Shot (Z0)", False, True)],
+        size_pt=14.0,
+    )
+    p_h_321 = _find_paragraph_by_prefix(doc, "3.2.1 Kiểm chứng điểm neo Zero-Shot", start_idx=150)
+    _replace_paragraph_preserve_bookmarks(
+        p_h_321,
+        [("3.2.1 Kiểm chứng điểm neo Zero-Shot (Z0) và phân tích tách biệt miền tiềm ẩn", False, True)],
+        size_pt=14.0,
+    )
+    p_h_3231 = _find_paragraph_by_prefix(doc, "3.2.3.1 Tổng hợp kiểm định thống kê", start_idx=150)
+    _replace_paragraph_preserve_bookmarks(
+        p_h_3231,
+        [("3.2.3.1 Kiểm định hoán vị phân cụm, hàng đợi B6/M1 và phạm vi nguyên mẫu M2–M3", False, False)],
+        size_pt=13.0,
+    )
+    for r in p_h_3231.runs:
+        r.underline = True
+
+    p_h_331 = _find_paragraph_by_prefix(doc, "3.3.1 Phân tích các trường hợp lỗi điển hình", start_idx=150)
+    _replace_paragraph_preserve_bookmarks(
+        p_h_331,
+        [("3.3.1 Phân tích trực quan 200 mẫu lỗi theo khung phân loại 7 lớp (E1–E7)", False, True)],
+        size_pt=14.0,
+    )
+
+    # Fix static TOC entries & add front-matter entries after LỜI CẢM ƠN
+    p_toc_thanks = _find_paragraph_by_prefix(doc, "LỜI CẢM ƠN")
+    if p_toc_thanks.style and p_toc_thanks.style.name.startswith("toc"):
+        p_toc_tt = _insert_static_toc_entry_after(p_toc_thanks, "TÓM TẮT ĐỒ ÁN / ABSTRACT", "4")
+        _insert_static_toc_entry_after(p_toc_tt, "BẢNG PHÂN CHIA CÔNG VIỆC", "5")
+    for toc_old, toc_new in [
+        ("DANH MỤC THUẬT NGỮ VÀ CHỮ VIẾT TẮT", "DANH MỤC THUẬT NGỮ VÀ KHÁI NIỆM"),
+        ("2.3.1 Lựa chọn mô hình nền tảng", "2.3.1 Lựa chọn mô hình nền tảng SmolVLM-500M-Base và đánh giá mức neo Zero-Shot (Z0)"),
+        ("2.3.2.1 Cấu trúc Adapter tách biệt", "2.3.2.1 Cấu trúc Dual-LoRA (A_doc, A_scene), Baseline Hard Router B6 và Soft Router M1"),
+        ("2.3.2.2 Hàm mục tiêu kết hợp", "2.3.2.2 Hàm mục tiêu định tuyến mềm M1 và nguyên mẫu căn chỉnh liên miền (M2)"),
+        ("2.3.2.3 Cầu nối miền giả lập", "2.3.2.3 Nguyên mẫu cầu nối miền giả lập theo giáo trình (M3 — Chưa kiểm chứng GPU)"),
+        ("3.2.1 Kiểm chứng điểm neo Zero-Shot", "3.2.1 Kiểm chứng điểm neo Zero-Shot (Z0) và phân tích tách biệt miền tiềm ẩn"),
+        ("3.2.3.1 Tổng hợp kiểm định thống kê", "3.2.3.1 Kiểm định hoán vị phân cụm, hàng đợi B6/M1 và phạm vi nguyên mẫu M2–M3"),
+        ("3.3.1 Phân tích các trường hợp lỗi điển hình", "3.3.1 Phân tích trực quan 200 mẫu lỗi theo khung phân loại 7 lớp (E1–E7)"),
+    ]:
+        for p in doc.paragraphs[:120]:
+            if p.text.strip().startswith(toc_old) and (p.style and p.style.name.startswith("toc")):
+                _update_toc_entry_title(p, toc_new)
+
+    # Update TABLE 02 (Bảng 0.1 Terminologies) to add B6, Cluster Permutation, LOO & scope M2/M3
+    t_terms = _find_table_by_text(doc, "Dynamic Pointer Network")
+    # Update M2/M3 descriptions inside TABLE 02 and append new key rows
+    for row in t_terms.rows:
+        key_txt = row.cells[0].text.strip()
+        if key_txt.startswith("M1 "):
+            _set_cell_text(
+                row.cells[1],
+                "Cấu hình đề xuất ưu tiên: tách hai nhánh LoRA (A_doc kế thừa B2 và đóng băng ở Pha 2; A_scene khởi tạo ấm từ A_doc) kết hợp VisualSoftDomainRouter và 1:4 Document Anchor replay (lambda_gate = 0.05, label smoothing 0.08).",
+                bold=False,
+                size_pt=12.0,
+            )
+        elif key_txt.startswith("M2 "):
+            _set_cell_text(
+                row.cells[1],
+                "[Nguyên mẫu mã nguồn đã cài đặt — chưa chạy GPU] Mở rộng M1 bằng ProjectorAlignmentAdapter (rank = 64) và hàm mất mát căn chỉnh liên miền MK-MMD / InfoNCE.",
+                bold=False,
+                size_pt=12.0,
+            )
+        elif key_txt.startswith("M3 "):
+            _set_cell_text(
+                row.cells[1],
+                "[Nguyên mẫu mã nguồn đã cài đặt — chưa chạy GPU] Bổ sung pha huấn luyện trung gian CurriculumPseudoDomainTransform giả lập phối cảnh 3D.",
+                bold=False,
+                size_pt=12.0,
+            )
+        elif key_txt.startswith("Z0 "):
+            _set_cell_text(
+                row.cells[1],
+                "Mốc đối chứng đánh giá trực tiếp mô hình nền tảng đóng băng chưa qua tinh chỉnh nhằm định lượng dư địa cải thiện thực nghiệm và phân tích domain gap Phase A8/A9.",
+                bold=False,
+                size_pt=12.0,
+            )
+    extra_terms = [
+        (
+            "B6 (Independent Dual-LoRA + Hard Router)",
+            "Cấu hình đối chứng định tuyến cứng: kết hợp hai LoRA độc lập B2 (DocVQA) và B1 (TextVQA) qua bộ phân loại ngưỡng 0/1 (router_only, 200 bước) để cô lập giá trị riêng của Soft Router trong M1.",
+        ),
+        (
+            "Cluster Permutation / Block Bootstrap",
+            "Kiểm định hoán vị đảo dấu ghép cặp theo cụm và tái lấy mẫu Bootstrap theo khối tài liệu cha (ucsf_document_id, G = 602) hoặc ảnh (image_id, G = 2 537) nhằm kiểm soát tương quan nội cụm.",
+        ),
+        (
+            "LOO (Leave-One-Out VQA Accuracy)",
+            "Công thức VQA Accuracy chuẩn EvalAI [1] trên 10 đáp án gán nhãn: chuẩn hóa chuỗi EvalAIAnswerProcessor và lấy trung bình min(c_{-i} / 3, 1) qua cả 10 lượt loại bỏ từng người gán nhãn.",
+        ),
+    ]
+    for term_k, term_v in extra_terms:
+        r_new = t_terms.add_row()
+        _set_cell_text(r_new.cells[0], term_k, bold=True, size_pt=12.0)
+        _set_cell_text(r_new.cells[1], term_v, bold=False, size_pt=12.0)
+
+    # Update DANH MỤC BẢNG BIỂU (List of Tables) cleanly
+    p_lst_hdr = _find_paragraph_by_prefix(doc, "DANH MỤC BẢNG BIỂU")
+    lst_start = next(i for i, p in enumerate(doc.paragraphs) if p._p is p_lst_hdr._p)
+    p_lst_b01 = _find_paragraph_by_prefix(doc, "Bảng 0.1:", start_idx=lst_start)
+    p_lst_b01._p.getparent().remove(p_lst_b01._p)
+    p_b26_toc = _find_paragraph_by_prefix(doc, "Bảng 2.6:", start_idx=lst_start)
+    _replace_paragraph_runs(
+        p_b26_toc,
+        [("Bảng 2.6:", True, False), (" Đánh giá điểm neo Zero-Shot (Z0) và cơ sở lựa chọn mô hình nền tảng SmolVLM-500M-Base", False, False)],
+        size_pt=13.0,
+        space_after_pt=2,
+    )
+    p_b31_toc = _find_paragraph_by_prefix(doc, "Bảng 3.1:", start_idx=lst_start)
+    _replace_paragraph_runs(
+        p_b31_toc,
+        [("Bảng 3.1:", True, False), (" Bảng siêu tham số và hồ sơ phần cứng thực thi cho SmolVLM-500M-Base (nhánh three-splits)", False, False)],
+        size_pt=13.0,
+        space_after_pt=2,
+    )
+    p_b32_toc = _find_paragraph_by_prefix(doc, "Bảng 3.2:", start_idx=lst_start)
+    _replace_paragraph_runs(
+        p_b32_toc,
+        [("Bảng 3.2:", True, False), (" Đối chiếu công bằng ngân sách huấn luyện và số lượt tiếp xúc dữ liệu giữa các cấu hình (ebs64_v2)", False, False)],
+        size_pt=13.0,
+        space_after_pt=2,
+    )
+    p_b33_toc = _find_paragraph_by_prefix(doc, "Bảng 3.3:", start_idx=lst_start)
+    _replace_paragraph_runs(
+        p_b33_toc,
+        [("Bảng 3.3:", True, False), (" Tổng hợp kết quả định lượng Z0 và B1–B5 trên tập phát triển NEW_validation (EvalAI + LOO, Cluster 95% CI)", False, False)],
+        size_pt=13.0,
+        space_after_pt=2,
+    )
+    p_b34_toc = _find_paragraph_by_prefix(doc, "Bảng 3.4:", start_idx=lst_start)
+    _replace_paragraph_runs(
+        p_b34_toc,
+        [("Bảng 3.4:", True, False), (" Tổng hợp kết quả đánh giá chính thức trên tập kiểm thử độc lập NEW_test (EvalAI + LOO, Cluster 95% CI)", False, False)],
+        size_pt=13.0,
+        space_after_pt=2,
+    )
+    p_b35_toc = _find_paragraph_by_prefix(doc, "Bảng 3.5:", start_idx=lst_start)
+    _replace_paragraph_runs(
+        p_b35_toc,
+        [("Bảng 3.5:", True, False), (" Thống kê phần cứng, hội tụ loss và chi phí thời gian thực thi của các mô hình cơ sở B1–B5", False, False)],
+        size_pt=13.0,
+        space_after_pt=2,
+    )
+    p_b36_toc = _find_paragraph_by_prefix(doc, "Bảng 3.6:", start_idx=lst_start)
+    _replace_paragraph_runs(
+        p_b36_toc,
+        [("Bảng 3.6:", True, False), (" Kiểm định hoán vị ghép cặp theo cụm hai phía (5 000 hoán vị) và thống kê Thắng/Hòa/Thua trên NEW_test", False, False)],
+        size_pt=13.0,
+        space_after_pt=2,
+    )
+    p_b37_toc = _find_paragraph_by_prefix(doc, "Bảng 3.7:", start_idx=lst_start)
+    _replace_paragraph_runs(
+        p_b37_toc,
+        [("Bảng 3.7:", True, False), (" Ma trận 3 tầng trạng thái nghiên cứu: Kết quả hoàn tất, Hàng đợi GPU (B6/M1) và Nguyên mẫu mã nguồn", False, False)],
+        size_pt=13.0,
+        space_after_pt=2,
+    )
+    p_b38_toc = _find_paragraph_by_prefix(doc, "Bảng 3.8:", start_idx=lst_start)
+    _replace_paragraph_runs(
+        p_b38_toc,
+        [("Bảng 3.8:", True, False), (" Ma trận đánh giá hiệu quả học ít mẫu (Few-Shot Learning Curve 1%–100% TextVQA) trên tập NEW_test", False, False)],
+        size_pt=13.0,
+        space_after_pt=2,
+    )
+    p_b39_toc = _insert_paragraph_after(
+        p_b38_toc,
+        [("Bảng 3.9:", True, False), (" Phân tích hiệu năng chi tiết theo phân nhóm dữ liệu (Slice Diagnostics) trên tập NEW_test", False, False)],
+        size_pt=13.0,
+        space_after_pt=2,
+    )
+    _insert_paragraph_after(
+        p_b39_toc,
+        [("Bảng 3.10:", True, False), (" Phân bố hoàn chỉnh 200/200 mẫu lỗi phân tầng của mô hình B4 theo khung 7 lớp (E1–E7) sau rà soát trực quan", False, False)],
+        size_pt=13.0,
+        space_after_pt=2,
+    )
+    # Restore Bảng 0.0 / 0.1 neatly right under DANH MỤC BẢNG BIỂU
+    p_b00_lst = _insert_paragraph_after(
+        p_lst_hdr,
+        [("Bảng 0.0:", True, False), (" Phân chia công việc và đóng góp của các thành viên (Nhóm 10)", False, False)],
+        size_pt=13.0,
+        space_after_pt=2,
+    )
+    _insert_paragraph_after(
+        p_b00_lst,
+        [("Bảng 0.1:", True, False), (" Danh mục thuật ngữ", False, False)],
+        size_pt=13.0,
+        space_after_pt=2,
+    )
+
+    p_f38_toc = _find_paragraph_by_prefix(doc, "Hình 3.8:")
+    _replace_paragraph_runs(
+        p_f38_toc,
+        [("Hình 3.8:", True, False), (" Phân bố hoàn chỉnh 200/200 mẫu lỗi phân tầng (E1–E7) của mô hình B4 trên tập NEW_test (0 mẫu chưa gán).", False, False)],
+        size_pt=13.0,
+        space_after_pt=2,
+    )
+    _insert_paragraph_after(
+        p_f38_toc,
+        [("Hình 3.9:", True, False), (" Minh họa trực quan các trường hợp lỗi điển hình đại diện cho 7 lớp (E1–E7) trên tập kiểm thử NEW_test.", False, False)],
+        size_pt=13.0,
+        space_after_pt=2,
+    )
+
+    # ------------------------------------------------------------------
+    # 4. MỞ ĐẦU & Chương I (Points #1, #2, #5, #6, #8)
+    # ------------------------------------------------------------------
+    p_md_3 = _find_paragraph_by_prefix(doc, "Xuất phát từ nhu cầu khoa học")
+    _replace_paragraph_runs(
+        p_md_3,
+        [
+            (
+                'Xuất phát từ nhu cầu khoa học và thực tiễn đó, đề tài "CrossVQA: Nghiên cứu chuyển giao tri thức liên miền từ ảnh tài liệu sang ảnh cảnh tự nhiên cho mô hình Thị giác – Ngôn ngữ" được lựa chọn nhằm giải quyết có hệ thống ba bài toán liên hoàn: (i) định lượng khoảng cách miền đa chiều giữa DocVQA và TextVQA trên cả tầng dữ liệu và không gian tiềm ẩn, (ii) chuẩn hóa hợp đồng dữ liệu và triệt tiêu rò rỉ dữ liệu liên tập trong phạm vi các khóa định danh và tương đồng thị giác, và (iii) thiết kế khung chuyển giao tri thức hiệu quả tham số (PEFT) trên mô hình nền tảng gọn nhẹ SmolVLM-500M-Base, ưu tiên cơ chế Dual-LoRA + Soft Router (M1) đối chứng cùng Independent Dual-LoRA + Hard Router (B6) trên hạ tầng GPU học thuật phổ thông.',
+                False,
+                False,
+            )
+        ],
+        size_pt=13.0,
+        space_after_pt=6,
+    )
+
+    p_md_ov = _find_paragraph_by_prefix(doc, "Bên cạnh thách thức mô hình hóa")
+    _replace_paragraph_rich(
+        p_md_ov,
+        [
+            ("Bên cạnh thách thức mô hình hóa, các nghiên cứu về khủng hoảng tái lập khoa học ", False, False),
+            ("HL", "[25]"),
+            (", rủi ro rò rỉ tiền huấn luyện đa phương thức ", False, False),
+            ("HL", "[27]"),
+            (" và thiên lệch phân tách VQA ", False, False),
+            ("HL", "[24]"),
+            (" cảnh báo hai lỗ hổng phương pháp luận nghiêm trọng. Thứ nhất, chia tập ngẫu nhiên cấp dòng hay kế thừa ranh giới phân tách cũ dễ gây rò rỉ tài liệu đa trang — thực tế kiểm tra dữ liệu trên DocVQA gốc trong đồ án đã phát hiện 523 bridge documents (13 798 câu hỏi, 9.20% tổng số tài liệu) vắt ngang giữa train và validation chính thức, cùng 85 cặp nhóm ảnh gần trùng lặp thị giác (ngưỡng ", False, False),
+            ("OMML", _m_sub(_m_r("d"), _m_r("H", plain=True)) + _m_r("≤3", plain=True)),
+            ("). Thứ hai, khi đánh giá Zero-Shot (Z0) định hướng ban đầu, Qwen2-VL-2B đã đạt ngay 0.9458 DocVQA ANLS và 0.8153 TextVQA VQA-Acc — phản ánh hiện tượng bão hòa biên độ trần benchmark (benchmark ceiling saturation) làm thu hẹp dư địa đo lường cải thiện từ fine-tuning, chứ không dùng điểm Z0 để khẳng định tuyệt đối việc có hay không dữ liệu trong kho tiền huấn luyện ẩn. Do đó, nhóm xây dựng phân tách 3 tập độc lập chống rò rỉ (ALT_THREE_SPLITS) kết hợp chọn mô hình gọn nhẹ có dư địa thực nghiệm Zero-Shot lớn là SmolVLM-500M-Base làm nền tảng đánh giá chuyển giao trung thực.", False, False),
+        ],
+        size_pt=13.0,
+        space_after_pt=6,
+    )
+
+    p_h5_intro = _find_paragraph_by_prefix(doc, "Giả thuyết H5 —")
+    _replace_paragraph_rich(
+        p_h5_intro,
+        [
+            ("Giả thuyết H5 — Giảm thiểu quên tri thức tuần tự và đánh đổi chuyển giao âm ở huấn luyện gộp (Mitigating Sequential Forgetting via Joint Interleaved LoRA and Negative-Transfer Trade-off, ánh xạ RQ3): ", False, False),
+            ("Huấn luyện gộp xen kẽ đa miền bằng một LoRA chung (B3) giúp giảm tốc độ quên miền nguồn so với tinh chỉnh tuần tự (FR của B3 nhỏ hơn FR của B4), nhưng làm bộc lộ sự đánh đổi chuyển giao âm (negative transfer) khiến cả hai miền đều thấp hơn mô hình chuyên biệt đơn miền (B1 và B2), qua đó tạo động lực đối chứng baseline B6 (Hard Router) và kiến trúc ưu tiên M1 (Soft Router). Tiêu chí bác bỏ: FR của B3 ", False, False),
+            ("OMML", _m_r("≥", plain=True)),
+            (" FR của B4, hoặc B3 vượt đồng thời cả B1 và B2 mà không xuất hiện suy giảm do xung đột miền.", False, False),
+        ],
+        size_pt=13.0,
+        space_after_pt=4,
+    )
+
+    p_rq3 = _find_paragraph_by_prefix(doc, "RQ3 (Cơ chế chuyển giao tri thức")
+    _replace_paragraph_runs(
+        p_rq3,
+        [
+            (
+                "RQ3 (Cơ chế chuyển giao tri thức và chống quên tri thức): Trên mô hình nền tảng gọn nhẹ SmolVLM-500M-Base có dư địa cải thiện Zero-Shot rộng, các chiến lược tinh chỉnh cơ sở (B1–B5) thể hiện Transfer Gain, negative transfer, tốc độ quên (Forgetting Rate) và bất đối xứng chiều chuyển giao ra sao, và kiến trúc Dual-LoRA kết hợp Soft Router (M1) so với Hard Router độc lập (B6) khắc phục sự đánh đổi này như thế nào?",
+                False,
+                False,
+            )
+        ],
+        size_pt=13.0,
+        space_after_pt=4,
+    )
+
+    p_scope_3 = _find_paragraph_by_prefix(doc, "Phạm vi mô hình và hạ tầng:")
+    _replace_paragraph_runs(
+        p_scope_3,
+        [
+            (
+                "Phạm vi mô hình và hạ tầng: Tập trung huấn luyện và đánh giá độc quyền trên mô hình nền tảng gọn nhẹ HuggingFaceTB/SmolVLM-500M-Base (~500M tham số, thuần 16-bit bf16/fp16, không lượng tử hóa 4-bit), có đối chứng điểm neo Zero-Shot (Z0) với Qwen/Qwen2-VL-2B trên NEW_validation nhằm lựa chọn mô hình có dư địa thực nghiệm chưa bão hòa (không suy luận độ sạch kho tiền huấn luyện từ điểm Z0). Nhóm ưu tiên triển khai thực nghiệm hoàn chỉnh cho Z0, B1–B5, chuỗi ít mẫu B1/B4 (1%–25%), kết hợp kiến trúc ưu tiên M1 (Dual-LoRA + Soft Router) và đối chứng định tuyến cứng B6 trên hạ tầng GPU Google Colab (T4 16 GB, L4 24 GB; effective_batch_size = 64); trong khi M2, M3 và Given-OCR giữ vai trò nguyên mẫu mã nguồn đã kiểm thử đơn vị (chưa mở rộng chạy GPU đồng thời).",
+                False,
+                False,
+            )
+        ],
+        size_pt=13.0,
+        space_after_pt=4,
+    )
+
+    p_method_2 = _find_paragraph_by_prefix(doc, "Phân tích khám phá dữ liệu (EDA)")
+    _replace_paragraph_rich(
+        p_method_2,
+        [
+            ("Phân tích khám phá dữ liệu (EDA) và kiểm định thống kê: Sử dụng Polars, PyArrow, phân kỳ Jensen–Shannon, biên độ sai số MoE 95%, khoảng tin cậy Bootstrap phân cụm theo tài liệu/ảnh (", False, False),
+            ("OMML", _m_r("B=2 000", plain=True)),
+            (" khối cụm) và kiểm định hoán vị đảo dấu ghép cặp theo cụm (", False, False),
+            ("OMML", _m_r("P=5 000", plain=True)),
+            (" lần hoán vị) trong EVALUATION/ALT_THREE_SPLITS/.", False, False),
+        ],
+        size_pt=13.0,
+        space_after_pt=4,
+    )
+
+    p_method_3 = _find_paragraph_by_prefix(doc, "Kỹ thuật dữ liệu và thiết kế thực nghiệm")
+    _replace_paragraph_runs(
+        p_method_3,
+        [
+            (
+                "Kỹ thuật dữ liệu và thiết kế thực nghiệm đối chứng: Chuẩn hóa dữ liệu thành lược đồ 15 cột với lưu trữ không tổn hao trên Hugging Face Hub; triển khai bộ lọc tương đồng thị giác pHash 64-bit + DSU; xây dựng thư viện TRAIN/src/ và thiết kế hệ thống thực nghiệm gồm ba tầng rõ ràng: (i) Nhóm đã hoàn tất đánh giá định lượng trên GPU (Z0, B1–B5, chuỗi học ít mẫu B1/B4 1%–25%, phân tích lỗi 200/200 mẫu và ứng dụng DEMO/), (ii) Nhánh ưu tiên hàng đợi Colab tiếp theo gồm baseline B6 (Independent Dual-LoRA B2+B1 + Hard Router) và kiến trúc đề xuất M1 (Dual-LoRA + Soft Router + 1:4 Document Anchor replay), và (iii) Nhóm nguyên mẫu đã cài đặt & kiểm thử đơn vị nhưng chưa đánh giá GPU gồm M2 (+ Projector Alignment MK-MMD), M3 (+ Curriculum Pseudo-Domain Bridge) và các nhánh Given-OCR / InfoNCE.",
+                False,
+                False,
+            )
+        ],
+        size_pt=13.0,
+        space_after_pt=4,
+    )
+
+    p_ch2_sum = _find_paragraph_by_prefix(doc, "Chương 2 — Chuẩn hóa dữ liệu")
+    _replace_paragraph_runs(
+        p_ch2_sum,
+        [
+            (
+                "Chương 2 — Chuẩn hóa dữ liệu chống rò rỉ và thiết kế kiến trúc CrossVQA: Quy trình thu thập, hợp nhất lược đồ 15 cột, chuẩn hóa OCR bounding box [0, 1 000], sharding Parquet bảo toàn chất lượng ảnh; kiểm tra tính bội quan hệ, cơ sở toán học phân tách 3 tập chống rò rỉ và xử lý 523 bridge documents; phương pháp pHash + DSU nhận diện nhanh ảnh tương tự; lựa chọn SmolVLM-500M-Base qua phân tích dư địa Z0; thiết kế Dual-LoRA + Soft Router (M1), baseline B6 (Hard Router) và phạm vi nguyên mẫu M2–M3 trong TRAIN/src.",
+                False,
+                False,
+            )
+        ],
+        size_pt=13.0,
+        space_after_pt=4,
+    )
+    p_ch3_sum = _find_paragraph_by_prefix(doc, "Chương 3 — Thực nghiệm và đánh giá")
+    _replace_paragraph_runs(
+        p_ch3_sum,
+        [
+            (
+                "Chương 3 — Thực nghiệm và đánh giá kết quả: Thiết lập môi trường GPU, kiểm toán công bằng ngân sách huấn luyện (đặc biệt B3 1 epoch vs B4/B5 2 epoch), đánh giá Z0 trên SmolVLM-500M-Base, toàn bộ 5 mô hình cơ sở (B1–B5) trên NEW_validation và NEW_test theo chuẩn EvalAI + 10-way LOO kèm Bootstrap & kiểm định hoán vị theo cụm (ucsf_document_id, image_id), bác bỏ Giả thuyết H4 trên ít mẫu TextVQA (1%–25%), hoàn tất gán nhãn trực quan 200/200 mẫu lỗi (E1–E7) kèm bộ kiểm tra mù đôi cho thành viên, và trình bày rõ trạng thái hàng đợi B6/M1 so với nguyên mẫu M2–M3.",
+                False,
+                False,
+            )
+        ],
+        size_pt=13.0,
+        space_after_pt=4,
+    )
+
+    # Chapter I: Official VQA Accuracy EvalAI + 10-way LOO Eq. (1.1) (Point #6)
+    p_vqa_desc = _find_paragraph_by_prefix(doc, "Với mỗi câu hỏi có 10 câu trả lời tham chiếu")
+    _replace_paragraph_rich(
+        p_vqa_desc,
+        [
+            ("Với mỗi câu hỏi TextVQA có đủ 10 câu trả lời tham chiếu từ 10 người gán nhãn độc lập ", False, False),
+            ("OMML", _m_r("Y={") + _m_sub(_m_r("y"), _m_r("1", plain=True)) + _m_r(",…,", plain=True) + _m_sub(_m_r("y"), _m_r("10", plain=True)) + _m_r("}")),
+            (", thước đo chính thức áp dụng bộ chuẩn hóa EvalAIAnswerProcessor ", False, False),
+            ("HL", "[1]"),
+            (" cài đặt tại hàm normalize_vqa_answer trong TRAIN/src/metrics.py (chuyển chữ thường, bỏ dấu câu trừ dấu phẩy phân tách hàng nghìn, bỏ dấu chấm cuối từ giữ nguyên số thập phân, ánh xạ từ số zero–ten sang 0–10, chuẩn hóa rút gọn tiếng Anh và lược bỏ mạo từ a/an/the) kết hợp công thức đồng thuận 10-way Leave-One-Out (LOO) cho dự đoán ", False, False),
+            ("OMML", _m_acc(_m_r("y"))),
+            (":", False, False),
+        ],
+        size_pt=13.0,
+        space_after_pt=4,
+    )
+    t_eq11 = _find_table_by_text(doc, "(1.1)")
+    # Build OMML for VQA_Acc_LOO(\hat{y}, Y) = 1/10 * sum_{i=1}^{10} min(1/3 * sum_{j != i} I[norm(\hat{y}) = norm(y_j)], 1)
+    eq11_omml = (
+        _m_sub(_m_r("VQA_Acc", plain=True), _m_r("LOO", plain=True))
+        + _m_r("(", plain=True)
+        + _m_acc(_m_r("y"))
+        + _m_r(",", plain=True)
+        + _m_r("Y")
+        + _m_r(")=", plain=True)
+        + _m_frac(_m_r("1", plain=True), _m_r("10", plain=True))
+        + _m_nary(
+            "\u2211",
+            _m_r("i") + _m_r("=1", plain=True),
+            _m_r("10", plain=True),
+            _m_r("min", plain=True)
+            + _m_delim(
+                _m_frac(_m_r("1", plain=True), _m_r("3", plain=True))
+                + _m_nary(
+                    "\u2211",
+                    _m_r("j") + _m_r("≠", plain=True) + _m_r("i"),
+                    "",
+                    _m_ds("I")
+                    + _m_delim(
+                        _m_r("norm", plain=True)
+                        + _m_delim(_m_acc(_m_r("y")))
+                        + _m_r("=", plain=True)
+                        + _m_r("norm", plain=True)
+                        + _m_delim(_m_sub(_m_r("y"), _m_r("j"))),
+                        "[",
+                        "]",
+                    ),
+                )
+                + _m_r(",1", plain=True)
+            ),
+        )
+    )
+    _replace_equation_table_cell(t_eq11, 0, eq11_omml, "(1.1)")
+
+    p_vqa_note = _find_paragraph_by_prefix(doc, "Dự đoán đạt điểm tuyệt đối 1.0")
+    _replace_paragraph_runs(
+        p_vqa_note,
+        [
+            (
+                "Nhờ phép tính trung bình Leave-One-Out qua cả 10 tập con 9 người gán nhãn, một dự đoán chỉ đạt điểm tối đa 1.0 khi khớp với ít nhất 4/10 người gán nhãn (để khi loại 1 người vẫn còn >= 3/9); khớp 3/10 đạt 0.90; khớp 2/10 đạt 0.60 và khớp 1/10 đạt 0.30. Trong trường hợp chỉ có 1–3 nhãn tham chiếu (ví dụ giao diện DEMO tương tác), hàm compute_vqa_accuracy tự động chuyển về min(count / 3, 1.0).",
+                False,
+                False,
+            )
+        ],
+        size_pt=13.0,
+        space_after_pt=6,
+    )
+
+    p_qwen_123 = _find_paragraph_by_prefix(doc, "Đối chiếu với kiến trúc phân giải động Qwen2-VL")
+    _replace_paragraph_rich(
+        p_qwen_123,
+        [
+            ("Đối chiếu với kiến trúc phân giải động Qwen2-VL (Qwen/Qwen2-VL-2B) ", False, False),
+            ("HL", "[20]"),
+            (": Kế thừa NaViT ", False, False),
+            ("HL", "[17]"),
+            (", Qwen2-VL-2B dùng cơ chế Naive Dynamic Resolution (patch_size = 14, gộp ", False, False),
+            ("OMML", _m_r("2×2", plain=True)),
+            (" cho stride = 28 px) và mã hóa vị trí M-RoPE kết hợp LLM Qwen2 28 lớp (hidden = 1 536). Tuy có năng lực rất mạnh, khảo sát Zero-Shot (Z0) sơ bộ ở Chương 2 cho thấy Qwen2-VL-2B đã đạt sẵn 0.9458 DocVQA ANLS và 0.8153 TextVQA VQA-Acc — rơi vào trạng thái bão hòa biên độ trần benchmark (ceiling saturation) nên còn quá ít dư địa để tách bạch hiệu quả cải thiện của các chiến lược tinh chỉnh. Do đó, đồ án chọn độc quyền SmolVLM-500M-Base làm mô hình thí nghiệm trung tâm.", False, False),
+        ],
+        size_pt=13.0,
+        space_after_pt=4,
+    )
+
+    t_b11 = _find_table_by_text(doc, "Compact Tiling VLM")
+    _set_cell_text(
+        t_b11.rows[3].cells[4],
+        "Lựa chọn chính: Điểm khởi đầu Z0 chưa bão hòa dư địa lớn (0.59% Doc / 20.94% Text trên NEW_val), thuần 16-bit không cần 4-bit, chi phí GPU tối ưu.",
+        bold=False,
+        size_pt=12.0,
+    )
+    _set_cell_text(
+        t_b11.rows[4].cells[4],
+        "Loại khỏi huấn luyện chính: Đã chạm trần hiệu năng sẵn ở Z0 (0.9458 DocVQA ANLS trên NEW_val), hạn chế khả năng phân giải độ lợi chuyển giao (không dùng Z0 để suy diễn dữ liệu tiền huấn luyện).",
+        bold=False,
+        size_pt=12.0,
+    )
+
+    # ------------------------------------------------------------------
+    # 5. Chương II (Points #1, #2, #5, #8)
+    # ------------------------------------------------------------------
+    p_231_1 = _find_paragraph_by_prefix(doc, "Một nguyên tắc phương pháp luận")
+    _replace_paragraph_rich(
+        p_231_1,
+        [
+            ("Một điều kiện phương pháp luận quan trọng trong nghiên cứu thích nghi miền là mô hình nền tảng đóng băng cần còn dư địa cải thiện thực nghiệm đủ rộng để phân biệt rạch ròi tác động của các chiến lược huấn luyện (B1–B5, B6, M1) mà không bị hiệu ứng trần (ceiling effect). Theo lưu ý về đánh giá dữ liệu đa phương thức của Song et al. ", False, False),
+            ("HL", "[27]"),
+            (" và Zhang et al. [26], đồ án tiến hành đo đạc điểm neo Zero-Shot (Z0) của HuggingFaceTB/SmolVLM-500M-Base và đối chiếu với Qwen/Qwen2-VL-2B trên phân vùng phát triển NEW_validation của nhánh three-splits (Bảng 2.6). Lưu ý rằng điểm số Z0 phản ánh năng lực khởi đầu và mức độ thích nghi định dạng câu trả lời ngắn của mô hình tiền huấn luyện trên benchmark, hoàn toàn không dùng để kết luận mức độ sạch hay rò rỉ dữ liệu tiền huấn luyện ẩn.", False, False),
+        ],
+        size_pt=13.0,
+        space_after_pt=6,
+    )
+
+    p_b26_cap = _find_paragraph_by_prefix(doc, "Bảng 2.6:", start_idx=150)
+    _replace_paragraph_runs(
+        p_b26_cap,
+        [("Bảng 2.6:", True, False), (" Đánh giá điểm neo Zero-Shot (Z0) trên NEW_validation và cơ sở lựa chọn SmolVLM-500M-Base", False, False)],
+        size_pt=12.5,
+        align=WD_ALIGN_PARAGRAPH.CENTER,
+        space_after_pt=4,
+    )
+    t_b26 = _find_table_by_text(doc, "Qwen/Qwen2-VL-2B")
+    _populate_table(
+        t_b26,
+        headers=["Mô hình (Zero-Shot Z0, NEW_val)", "Doc ANLS", "Text Acc", "HM", "RKHS MMD", "Proxy A-dist", "Kết luận lựa chọn thí nghiệm"],
+        rows=[
+            [
+                "Qwen/Qwen2-VL-2B\n(tham chiếu ban đầu)",
+                "0.9458",
+                "0.8153*",
+                "0.8757",
+                "0.8099",
+                "2.0000",
+                "Không chọn cho huấn luyện chính: Hiệu năng Z0 đã tiệm cận trần benchmark (0.9458), thu hẹp mạnh dư địa so sánh các phương pháp chuyển giao.",
+            ],
+            [
+                "HuggingFaceTB/SmolVLM-500M-Base\n(EvalAI + 10-way LOO)",
+                "0.0059",
+                "0.2094",
+                "0.0116",
+                "0.9186",
+                "1.9924",
+                "Chọn làm xương sống chính thức: Dư địa cải thiện Z0 rộng mở, tách biệt miền 99.81% rõ nét, vận hành thuần 16-bit ổn định trên T4/L4.",
+            ],
+        ],
+        col_widths_inches=[1.5, 0.72, 0.72, 0.65, 0.78, 0.80, 1.33],
+    )
+
+    p_231_2 = _find_paragraph_by_prefix(doc, "Như trình bày ở Bảng 2.6")
+    _replace_paragraph_runs(
+        p_231_2,
+        [
+            (
+                "Như trình bày ở Bảng 2.6, Qwen/Qwen2-VL-2B đã đạt sẵn 0.9458 DocVQA ANLS ngay ở trạng thái Zero-Shot (sử dụng hàm tính VQA ban đầu), để lại biên độ cải thiện quá hẹp cho phân tích chuyển giao. Ngược lại, HuggingFaceTB/SmolVLM-500M-Base (SigLIP ViT 12 lớp 768-d + Pixel Shuffle connector + Llama/SmolLM2 32 lớp 960-d GQA) khởi đầu tại 0.0059 DocVQA ANLS và 0.2094 TextVQA Official Acc (EvalAI + 10-way LOO), mở ra không gian thực nghiệm rộng để quan sát cả chuyển giao dương, quên tri thức và tác động của kiến trúc Dual-LoRA, đồng thời gọn nhẹ (~1.0 GB ở BF16/FP16) giúp loại trừ hoàn toàn nhiễu lượng tử hóa 4-bit. Lưu ý quy trình chạy chuẩn hóa mới nhất của Phase Z0 (TRAIN/ALT_THREE_SPLITS/00_Z0_Domain_Gap_and_ZeroShot.ipynb) được khóa chặt chỉ đánh giá duy nhất mô hình SmolVLM-500M-Base trên đúng tập NEW_validation (*mốc Qwen2-VL-2B ghi nhận theo chuẩn metric cũ tại pha sàng lọc sơ bộ trước chuẩn hóa LOO).",
+                False,
+                False,
+            )
+        ],
+        size_pt=13.0,
+        space_after_pt=6,
+    )
+
+    p_232_intro = _find_paragraph_by_prefix(doc, "Nhằm giải quyết đồng thời hai thách thức phát sinh")
+    _replace_paragraph_runs(
+        p_232_intro,
+        [
+            (
+                "Nhằm giải quyết trực tiếp bài toán đánh đổi giữa Transfer Gain và Catastrophic Forgetting đã quan sát ở nhóm B1–B5, trọng tâm cải tiến kiến trúc trong báo cáo được tập trung vào mô hình ưu tiên M1 (Dual-LoRA + Soft Router) đối chứng chặt chẽ với baseline mới bổ sung B6 (Independent Dual-LoRA + Hard Router). Hai cơ chế mở rộng bậc cao M2 (Projector Alignment) và M3 (Curriculum Pseudo-Domain) đã được hoàn thiện mã nguồn và kiểm thử đơn vị trong TRAIN/src/ nhưng tạm dừng mở rộng đồng thời trên GPU để dồn ngân sách kiểm chứng dứt điểm giả thuyết định tuyến mềm trên M1 vs. B6.",
+                False,
+                False,
+            )
+        ],
+        size_pt=13.0,
+        space_after_pt=6,
+    )
+
+    p_2321_h = _find_paragraph_by_prefix(doc, "2.3.2.1 Cấu trúc Adapter tách biệt", start_idx=150)
+    _replace_paragraph_preserve_bookmarks(
+        p_2321_h,
+        [("2.3.2.1 Cấu trúc Dual-LoRA (A_doc, A_scene), Baseline Hard Router B6 và Soft Router M1", False, False)],
+        size_pt=13.0,
+    )
+    for r in p_2321_h.runs:
+        r.underline = True
+
+    p_2321_body2 = _find_paragraph_by_prefix(doc, "Để sinh cặp trọng số điều hướng theo từng mẫu")
+    _replace_paragraph_rich(
+        p_2321_body2,
+        [
+            ("Để điều phối hai nhánh LoRA theo từng mẫu đầu vào ", False, False),
+            ("OMML", _m_delim(_m_sub(_m_r("w"), _m_r("doc", plain=True)) + _m_r(",", plain=True) + _m_sub(_m_r("w"), _m_r("scene", plain=True)), "[", "]")),
+            (" mà không chạm vào đồ thị trọng số gốc, một forward hook được gắn tại đầu ra model.connector kèm hàm _extract_idefics3_tile_counts trích xuất vector đặc trưng thị giác trung bình ", False, False),
+            ("OMML", _m_sub(_m_r("h"), _m_r("vis", plain=True)) + _m_r("∈", plain=True) + _m_sup(_m_ds("R"), _m_r("960", plain=True))),
+            (" đi qua VisualSoftDomainRouter (LayerNorm(960) -> Linear(960, 256) -> GELU -> Dropout(0.1) -> Linear(256, 2)) chuẩn hóa bằng ", False, False),
+            ("OMML", _m_r("Softmax", plain=True) + _m_delim(_m_r("z/") + _m_r("τ")) + _m_r(" (") + _m_r("τ=1.0", plain=True) + _m_r(")")),
+            (" cho logits miền ", False, False),
+            ("OMML", _m_r("z=[") + _m_sub(_m_r("z"), _m_r("doc", plain=True)) + _m_r(",", plain=True) + _m_sub(_m_r("z"), _m_r("scene", plain=True)) + _m_r("]")),
+            (". Từ đây hình thành hai cơ chế đối chứng trực tiếp:", False, False),
+        ],
+        size_pt=13.0,
+        space_after_pt=4,
+    )
+    # Insert Hard Router B6 equation Eq (2.18) and Soft Router M1 stabilization details right after p_2321_body2
+    eq218_b6_omml = (
+        _m_sub(_m_r("h"), _m_r("B6", plain=True))
+        + _m_delim(_m_r("x"))
+        + _m_r("=", plain=True)
+        + _m_sub(_m_r("W"), _m_r("0", plain=True))
+        + _m_r("x+", plain=True)
+        + _m_sub(_m_r("g"), _m_r("hard", plain=True))
+        + _m_delim(_m_r("x"))
+        + _m_r("Δ", plain=True)
+        + _m_subsup(_m_r("W"), _m_r("doc", plain=True), _m_r("B2", plain=True))
+        + _m_delim(_m_r("x"))
+        + _m_r("+", plain=True)
+        + _m_delim(_m_r("1-", plain=True) + _m_sub(_m_r("g"), _m_r("hard", plain=True)) + _m_delim(_m_r("x")))
+        + _m_r("Δ", plain=True)
+        + _m_subsup(_m_r("W"), _m_r("scene", plain=True), _m_r("B1", plain=True))
+        + _m_delim(_m_r("x"))
+        + _m_r(",   ", plain=True)
+        + _m_sub(_m_r("g"), _m_r("hard", plain=True))
+        + _m_delim(_m_r("x"))
+        + _m_r("=", plain=True)
+        + _m_ds("I")
+        + _m_delim(_m_sub(_m_r("z"), _m_r("doc", plain=True)) + _m_r("≥", plain=True) + _m_sub(_m_r("z"), _m_r("scene", plain=True)), "[", "]")
+    )
+    t_eq218_b6 = _insert_equation_table_after(doc, p_2321_body2, eq218_b6_omml, "(2.18)")
+    p_b6_m1_after = _insert_paragraph_after(
+        Paragraph(t_eq218_b6._tbl, p_2321_body2._parent),  # temporary fallback below using body XML
+        [],
+    )
+    # Wait: Table._tbl has .addnext cleanly; let's remove dummy p_b6_m1_after and insert cleanly via XML addnext!
+    p_b6_m1_after._p.getparent().remove(p_b6_m1_after._p)
+    p_b6_txt_el = OxmlElement("w:p")
+    t_eq218_b6._tbl.addnext(p_b6_txt_el)
+    p_b6_txt = Paragraph(p_b6_txt_el, p_2321_body2._parent)
+    _replace_paragraph_runs(
+        p_b6_txt,
+        [
+            ("Baseline B6 (Independent Dual-LoRA + Hard Router): ", True, False),
+            (
+                "Nạp trực tiếp hai nhánh LoRA đơn miền đã tối ưu độc lập là B2 (từ gamusa/crossvqa-checkpoints) vào A_doc và B1 vào A_scene qua hàm load_peft_into_branch, khóa cứng cả hai nhánh LoRA và chỉ huấn luyện đầu định tuyến (train_router_only = true, max_steps = 200) bằng chế độ routing_mode = 'hard' (công thức 2.18). Thiết kế B6 giúp cô lập câu hỏi cốt lõi: liệu ghép cứng hai adapter chuyên biệt có đủ giải quyết bài toán liên miền hay sẽ tự đánh mất khoản +4.28% Transfer Gain từ DocVQA sang TextVQA?",
+                False,
+                False,
+            ),
+        ],
+        size_pt=13.0,
+        space_before_pt=4,
+        space_after_pt=4,
+    )
+    p_m1_txt = _insert_paragraph_after(
+        p_b6_txt,
+        [
+            ("Kiến trúc ưu tiên M1 (Anchor-Stabilized Dual-LoRA + Soft Router): ", True, False),
+            (
+                "Khắc phục hai bẫy kỹ thuật lớn trước khi đưa lên GPU Colab: (i) Thay vì huấn luyện lại A_doc thiếu ngân sách (1 epoch), M1 kế thừa trực tiếp trọng số tốt nhất B2_source_only/best (2 epoch DocVQA) vào A_doc rồi đóng băng hoàn toàn ở Pha 2, đồng thời khởi tạo ấm A_scene từ A_doc (warm_start_scene_from_doc = true) để truyền thừa tri thức đọc hiểu văn bản; và (ii) Trên thực tế hai miền có độ tách biệt tuyến tính lên tới 99.81% trong không gian đặc trưng đóng băng, nếu dùng Cross-Entropy không làm mịn ở tỷ trọng cao (lambda_gate = 0.1), bộ định tuyến sẽ bão hòa tức thì về [1, 0] / [0, 1] và đẩy M1 suy biến thành Hard Router giống B6. Do đó M1 sử dụng AnchorInterleavedDomainDataset pha trộn 1:4 Doc-Anchor replay (doc_anchor_ratio = 0.25, chỉ cập nhật khi có mẫu scene), kết hợp hệ số phạt nhỏ lambda_gate = 0.05, label smoothing epsilon = 0.08 và trọng số lớp [2.0, 0.5] nhằm duy trì phối trộn mềm có kiểm soát trong suốt Pha 2.",
+                False,
+                False,
+            ),
+        ],
+        size_pt=13.0,
+        space_after_pt=6,
+    )
+
+    # Update Eq (2.18) -> (2.19) for M1 Soft Router Loss & scope M2/M3 as prototypes
+    p_2322_h = _find_paragraph_by_prefix(doc, "2.3.2.2 Hàm mục tiêu kết hợp", start_idx=150)
+    _replace_paragraph_preserve_bookmarks(
+        p_2322_h,
+        [("2.3.2.2 Hàm mục tiêu định tuyến mềm M1 và nguyên mẫu căn chỉnh liên miền (M2)", False, False)],
+        size_pt=13.0,
+    )
+    for r in p_2322_h.runs:
+        r.underline = True
+
+    p_2322_1 = _find_paragraph_by_prefix(doc, "Trong cấu hình M2, một thách thức tinh tế")
+    _replace_paragraph_rich(
+        p_2322_1,
+        [
+            ("Hàm mục tiêu huấn luyện Pha 2 của cấu hình trọng tâm M1 kết hợp mất mát sinh tự hồi quy ", False, False),
+            ("OMML", _m_sub(_m_r("L"), _m_r("gen", plain=True))),
+            (" trên chuỗi đáp án và mất mát định tuyến làm mịn nhãn ", False, False),
+            ("OMML", _m_subsup(_m_r("L"), _m_r("CE", plain=True), _m_r("(ε)", plain=True))),
+            (" (với ", False, False),
+            ("OMML", _m_r("ε=0.08", plain=True)),
+            (", ", False, False),
+            ("OMML", _m_sub(_m_r("λ"), _m_r("gate", plain=True)) + _m_r("=0.05", plain=True)),
+            (", không kích hoạt thành phần căn chỉnh ở M1):", False, False),
+        ],
+        size_pt=13.0,
+        space_after_pt=4,
+    )
+    t_eq219 = _find_table_by_text(doc, "(2.18)")
+    eq219_omml = (
+        _m_sub(_m_r("L"), _m_r("M1", plain=True))
+        + _m_r("=", plain=True)
+        + _m_sub(_m_r("L"), _m_r("gen", plain=True))
+        + _m_r("+", plain=True)
+        + _m_sub(_m_r("λ"), _m_r("gate", plain=True))
+        + _m_subsup(_m_r("L"), _m_r("CE", plain=True), _m_r("(ε)", plain=True))
+        + _m_delim(_m_sub(_m_r("w"), _m_r("doc", plain=True)) + _m_r(",", plain=True) + _m_sub(_m_r("w"), _m_r("scene", plain=True)) + _m_r(";", plain=True) + _m_r("d"))
+    )
+    _replace_equation_table_cell(t_eq219, 0, eq219_omml, "(2.19)")
+
+    p_2322_2 = _find_paragraph_by_prefix(doc, "Trong đó Lgen") if False else _find_paragraph_by_prefix(doc, "Trong đó ")
+    # Locate exact paragraph starting with "Trong đó" right after TABLE 34 (check content "hàm mất mát căn chỉnh"):
+    p_2322_2 = None
+    for p in doc.paragraphs:
+        if p.text.strip().startswith("Trong đó") and "FeatureQueue" in p.text:
+            p_2322_2 = p
+            break
+    if p_2322_2 is not None:
+        _replace_paragraph_runs(
+            p_2322_2,
+            [
+                (
+                    "Đối với nguyên mẫu mở rộng M2 (đã cài đặt trong TRAIN/src/losses.py và adapters.py nhưng chưa đưa vào chạy GPU đồng thời), hàm mục tiêu (2.19) được bổ sung thêm thành phần + lambda_align * L_align thông qua ProjectorAlignmentAdapter (residual bottleneck rank = 64) và MultiKernelRBFMMDLoss / CrossDomainInfoNCELoss kết hợp hàng đợi FIFO FeatureQueue (max_size = 256).",
+                    False,
+                    False,
+                )
+            ],
+            size_pt=13.0,
+            space_after_pt=4,
+        )
+
+    p_2323_h = _find_paragraph_by_prefix(doc, "2.3.2.3 Cầu nối miền giả lập", start_idx=150)
+    _replace_paragraph_preserve_bookmarks(
+        p_2323_h,
+        [("2.3.2.3 Nguyên mẫu cầu nối miền giả lập theo giáo trình (M3 — Chưa kiểm chứng GPU)", False, False)],
+        size_pt=13.0,
+    )
+    for r in p_2323_h.runs:
+        r.underline = True
+
+    p_2323_b = _find_paragraph_by_prefix(doc, "Mặc dù MK-MMD giúp kéo gần")
+    _replace_paragraph_rich(
+        p_2323_b,
+        [
+            ("[Nguyên mẫu mã nguồn — Không nằm trong hàng đợi thực nghiệm GPU] Lớp CurriculumPseudoDomainTransform (TRAIN/src/augmentations.py) đã được cài đặt và kiểm thử đơn vị để biến đổi ảnh tài liệu phẳng sang điều kiện giả lập 3D (homography warp độ lệch góc tới ", False, False),
+            ("OMML", _m_r("12%⋅s", plain=True)),
+            (", bóng đổ định hướng ", False, False),
+            ("OMML", _m_r("±30%⋅s", plain=True)),
+            (", mờ Gaussian radius ", False, False),
+            ("OMML", _m_r("∈[0.2,0.2+1.0s]", plain=True)),
+            (" và nhiễu JPEG). Theo phản hồi phương pháp luận nhằm tập trung dứt điểm kiểm chứng M1 vs B6, việc đánh giá định lượng M2 và M3 trên GPU được giữ lại cho hướng nghiên cứu mở rộng sau đồ án.", False, False),
+        ],
+        size_pt=13.0,
+        space_after_pt=6,
+    )
+
+    p_track_a = _find_paragraph_by_prefix(doc, "Track A — Không OCR")
+    _replace_paragraph_runs(
+        p_track_a,
+        [
+            ("Track A — Không OCR (OCR-Free, mặc định xuyên suốt Z0, B1–B5, B6, M1): ", True, False),
+            (
+                "Chỉ truyền chuỗi <image>\\nQuestion: {question}\\nAnswer:. Nhờ loại bỏ hoàn toàn văn bản OCR gợi ý, mọi sự cải thiện trên TextVQA phản ánh trung thực tri thức đọc hiểu thị giác chuyển giao từ DocVQA.",
+                False,
+                False,
+            ),
+        ],
+        size_pt=13.0,
+        space_after_pt=4,
+    )
+
+    p_track_b = _find_paragraph_by_prefix(doc, "Track B — Có hỗ trợ OCR")
+    _replace_paragraph_runs(
+        p_track_b,
+        [
+            ("Track B — Có hỗ trợ OCR không gian (Given-OCR, --include_ocr — Nguyên mẫu mã nguồn): ", True, False),
+            (
+                "Hỗ trợ chèn tối đa max_ocr_tokens = 50 token OCR kèm tọa độ [ymin, xmin, ymax, xmax] trong [0, 1 000] vào phần mở đầu Detected Text Context: (đã kiểm thử đơn vị trong collator.py; chưa chạy thực nghiệm GPU).",
+                False,
+                False,
+            ),
+        ],
+        size_pt=13.0,
+        space_after_pt=4,
+    )
+
+    t_b27 = _find_table_by_text(doc, "TRAIN/src/dataset.py")
+    _set_cell_text(
+        t_b27.rows[1].cells[2],
+        "Đọc Parquet từ /content/data/ (fallback streaming); InterleavedCrossVQADataset (B3), AnchorInterleavedDomainDataset (1:4 Doc Anchor cho M1) & PairedDomainDataset (nguyên mẫu M2–M3); hỗ trợ bucket_by_resolution.",
+        bold=False,
+        size_pt=12.0,
+    )
+    _set_cell_text(
+        t_b27.rows[4].cells[2],
+        "DualLoRALinear hỗ trợ routing_mode (soft/hard/uniform), B6 router_only (load_peft_into_branch B2+B1), _extract_idefics3_tile_counts, VisualSoftDomainRouter; ProjectorAlignmentAdapter (nguyên mẫu M2).",
+        bold=False,
+        size_pt=12.0,
+    )
+    _set_cell_text(
+        t_b27.rows[8].cells[2],
+        "Tính ANLS, EvalAI + 10-way LOO VQA_Acc, HM, TG, FR; xuất run_card.yaml, preds_*.jsonl; đồng bộ kết quả qua compile_results.py.",
+        bold=False,
+        size_pt=12.0,
+    )
+    _set_cell_text(
+        t_b27.rows[9].cells[2],
+        "evaluate_statistical_suite.py (Cluster Block Bootstrap 95% CI B = 2 000 & Cluster Paired Sign-Flip Permutation P = 5 000 theo ucsf_document_id/image_id); sample_error_taxonomy.py & Partner Review Kit (200/200 E1–E7).",
+        bold=False,
+        size_pt=12.0,
+    )
+
+    p_ch2_end = _find_paragraph_by_prefix(doc, "Chương 2 đã hoàn thiện cả hai trụ cột")
+    _replace_paragraph_rich(
+        p_ch2_end,
+        [
+            ("Chương 2 đã hoàn thiện cả hai trụ cột kỹ thuật cốt lõi của đồ án. Ở trụ cột dữ liệu, 11 bất đồng cấu trúc giữa DocVQA và TextVQA được thống nhất qua lược đồ 15 cột (bounding box ", False, False),
+            ("OMML", _m_r("[0,1 000]", plain=True)),
+            (", Lossless PNG / Native JPEG + EXIF transpose) trên Hugging Face Hub; đồng thời giao thức ALT_THREE_SPLITS kết hợp cơ sở toán học (MoE 95%, ", False, False),
+            ("OMML", _m_sub(_m_r("N"), _m_r("eff", plain=True))),
+            (", ", False, False),
+            ("OMML", _m_r("+3.0σ", plain=True)),
+            (") và bộ lọc tương đồng thị giác pHash 64-bit + DSU xử lý 523 bridge documents và 85 cặp gần trùng lặp, đạt 0 rò rỉ trong phạm vi các khóa đã kiểm tra (ucsf_document_id, image_id, ", False, False),
+            ("OMML", _m_sub(_m_r("d"), _m_r("H", plain=True)) + _m_r("≤3", plain=True)),
+            ("). Ở trụ cột mô hình, kết quả điểm neo Z0 cho thấy SmolVLM-500M-Base sở hữu dư địa cải thiện lớn nhất cho thực nghiệm (trái với trần bão hòa ở Qwen2-VL-2B), làm nền tảng triển khai thư viện TRAIN/src phục vụ nhóm thực nghiệm cơ sở B1–B5, kiến trúc ưu tiên M1 + B6 và các nguyên mẫu mã nguồn M2–M3.", False, False),
+        ],
+        size_pt=13.0,
+        space_after_pt=6,
+    )
+
+    # ------------------------------------------------------------------
+    # 6. Chương III — Budget Fairness, Verified EvalAI+LOO Stats, H4 REFUTED, 200/200 Visual Errors
+    # ------------------------------------------------------------------
+    # Resolve all existing Ch.3 table caption paragraphs upfront before inserting new Bảng 3.2 & Bảng 3.7
+    p_cap_old32 = _find_paragraph_by_prefix(doc, "Bảng 3.2: Tổng hợp kết quả định lượng", start_idx=200)
+    p_cap_old33 = _find_paragraph_by_prefix(doc, "Bảng 3.3: Tổng hợp kết quả đánh giá", start_idx=200)
+    p_cap_old34 = _find_paragraph_by_prefix(doc, "Bảng 3.4: Thống kê phần cứng", start_idx=200)
+    p_cap_old35 = _find_paragraph_by_prefix(doc, "Bảng 3.5: Kết quả kiểm định", start_idx=200)
+    p_cap_old36 = _find_paragraph_by_prefix(doc, "Bảng 3.6: Ma trận đánh giá", start_idx=200)
+    p_cap_old37 = _find_paragraph_by_prefix(doc, "Bảng 3.7: Phân tích hiệu năng", start_idx=200)
+    p_cap_old38 = _find_paragraph_by_prefix(doc, "Bảng 3.8: Phân bố sơ bộ", start_idx=200)
+
+    t_b31 = _find_table_by_text(doc, "smolvlm_longest_edge / Bucketing")
+    _set_cell_text(
+        t_b31.rows[6].cells[2],
+        "4.0e-4 / 0.05 / 0.01",
+        bold=False,
+        size_pt=12.0,
+    )
+    _set_cell_text(
+        t_b31.rows[6].cells[3],
+        "Cosine decay, max_grad_norm = 1.0; B1/B2/B4/B5 chạy 2 epoch; B3 chạy 1 epoch (chi tiết đối chiếu công bằng ngân sách tại Bảng 3.2).",
+        bold=False,
+        size_pt=12.0,
+    )
+    _set_cell_text(t_b31.rows[7].cells[0], "CrossVQA B6 & M1 (ưu tiên)", bold=True, size_pt=12.0)
+    _set_cell_text(
+        t_b31.rows[7].cells[1],
+        "routing_mode / tau / lambda_gate / anchor",
+        bold=False,
+        size_pt=12.0,
+    )
+    _set_cell_text(
+        t_b31.rows[7].cells[2],
+        "B6: hard (B2+B1, 200 steps) | M1: soft, eps=0.08, lambda=0.05, 1:4 anchor",
+        bold=False,
+        size_pt=12.0,
+    )
+    _set_cell_text(
+        t_b31.rows[7].cells[3],
+        "Đã chuẩn hóa cấu hình crossvqa_M1_M3.yaml và kiểm thử đơn vị cho hàng đợi GPU (B6/M1); M2/M3 & Given-OCR giữ ở mức nguyên mẫu mã nguồn.",
+        bold=False,
+        size_pt=12.0,
+    )
+    _set_cell_text(
+        t_b31.rows[8].cells[3],
+        "Lưu checkpoint mỗi 64 step (ebs64_v2). Cố định seed = 42 do chi phí ~10.5–21.9 giờ/mô hình, bù đắp bằng Bootstrap & Hoán vị phân cụm theo ucsf_document_id (G = 602) và image_id (G = 2 537).",
+        bold=False,
+        size_pt=12.0,
+    )
+
+    p_31_repro = _find_paragraph_by_prefix(doc, "Lưu ý về giao thức tái lập và hiệu năng suy luận")
+    _replace_paragraph_runs(
+        p_31_repro,
+        [
+            ("Lưu ý về giao thức tái lập, thống kê phân cụm và công bằng ngân sách huấn luyện: ", True, False),
+            (
+                "Toàn bộ quá trình huấn luyện được cố định tại một hạt giống tất định (seed = 42) do thời lượng chạy lớn trên GPU (~10.5–21.9 giờ mỗi cấu hình đầy đủ), nên các khoảng tin cậy phản ánh bất định lấy mẫu trên tập kiểm thử thay vì phương sai đa seed. Do nhiều câu hỏi cùng tham chiếu một tài liệu cha (trung bình 6.10 câu/tài liệu trên DocVQA NEW_test) hoặc cùng một ảnh cảnh (1.57 câu/ảnh trên TextVQA NEW_test), mọi ước lượng trong Bảng 3.3–3.8 áp dụng Bootstrap theo khối cụm (B = 2 000 lần tái lấy mẫu theo ucsf_document_id với G = 602 trên DocVQA test và theo image_id với G = 2 537 trên TextVQA test) kết hợp kiểm định hoán vị đảo dấu ghép cặp theo cụm (P = 5 000 hoán vị). Ngoài ra, nhằm trả lời đánh giá phản biện về tính công bằng ngân sách huấn luyện giữa B1–B5 (đặc biệt B3 Joint Training chỉ chạy 1 epoch), Bảng 3.2 trình bày kiểm toán tường minh số bước tối ưu (optimizer steps) và tổng lượt tiếp xúc dữ liệu từng miền.",
+                False,
+                False,
+            ),
+        ],
+        size_pt=13.0,
+        space_after_pt=6,
+    )
+
+    # INSERT Bảng 3.2: Training Budget & Exposure Fairness Table right after p_31_repro (Point #3)
+    p_cap_budget = _insert_paragraph_after(
+        p_31_repro,
+        [("Bảng 3.2:", True, False), (" Đối chiếu công bằng ngân sách huấn luyện và số lượt tiếp xúc dữ liệu giữa các cấu hình (ebs64_v2)", False, False)],
+        size_pt=12.5,
+        align=WD_ALIGN_PARAGRAPH.CENTER,
+        space_before_pt=4,
+        space_after_pt=4,
+    )
+    t_budget = _insert_table_after(
+        doc,
+        p_cap_budget,
+        headers=["Cấu hình", "Số Epoch / Miền", "Bước cập nhật ghi log", "Tổng bước tích lũy (EBS=64)", "Hệ số tiếp xúc/miền", "Nhận xét công bằng ngân sách"],
+        rows=[
+            ["B1 (Target-Only)", "2 ep TextVQA", "1 024", "1 024", "1.0x Text", "Chuẩn tối ưu đơn miền đích (TextVQA 32 762 câu x 2)."],
+            ["B2 (Source-Only)", "2 ep DocVQA", "1 186", "1 186", "1.0x Doc", "Chuẩn tối ưu đơn miền nguồn (DocVQA 38 000 câu x 2)."],
+            ["B3 (Joint — Hiện có)", "1 ep Doc + 1 ep Text", "1 105", "1 105", "0.5x Doc / 0.5x Text", "Bằng B1/B2 về tổng số bước (~1 105), nhưng chỉ bằng 50% số lượt tiếp xúc mỗi miền của B4/B5 -> nhiễu lẫn budget với negative transfer."],
+            ["B4 (Seq Doc -> Text)", "2 ep Doc (B2) + 2 ep Text", "1 186 + 1 024", "2 210", "1.0x Doc + 1.0x Text", "Ngân sách hai chặng đầy đủ (2.0x bước tích lũy so với B3)."],
+            ["B5 (Rev Text -> Doc)", "2 ep Text (B1) + 2 ep Doc", "1 024 + 1 186", "2 210", "1.0x Text + 1.0x Doc", "Tương đương ngân sách tích lũy với B4 (đối xứng tổng 2 210 bước)."],
+            ["B6 (Hard Router — Hàng đợi)", "B2 + B1 (khóa) + Router 200", "200 (router_only)", "200 (+2 210 kế thừa)", "Router-only", "Chi phí thấp (~1.2 giờ L4); tận dụng trực tiếp B2 & B1 sẵn có."],
+            ["M1 (Soft Router — Hàng đợi)", "2 ep Doc (B2) + 2 ep Text (1:4)", "~1 280 (+B2)", "~2 466", "1.0x Text + 0.25x Doc Anchor", "Kế thừa B2 ở Pha 1, bổ sung 1:4 Doc-Anchor để chống quên ở Pha 2."],
+            ["B3 (2 ep — Dự kiến bổ sung)", "2 ep Doc + 2 ep Text", "~2 210", "~2 210", "1.0x Doc + 1.0x Text", "Chạy bổ sung (~9h A100 / ~19h L4) tùy quota CU còn lại sau khi hoàn tất B6 và M1."],
+        ],
+        col_widths_inches=[1.15, 1.05, 0.90, 0.90, 0.95, 1.45],
+    )
+    p_budget_note = OxmlElement("w:p")
+    t_budget._tbl.addnext(p_budget_note)
+    _replace_paragraph_runs(
+        Paragraph(p_budget_note, p_31_repro._parent),
+        [
+            (
+                "Phân tích Bảng 3.2 chỉ ra một yếu tố gây nhiễu quan trọng cần nhìn nhận thẳng thắn khi luận giải Giả thuyết H5: ở cấu hình đã chạy, B3 tiêu tốn 1 105 bước tối ưu (1 epoch liên miền), tương đương tổng bước cập nhật của B1 (1 024) và B2 (1 186) nhưng chỉ tiếp xúc mỗi miền bằng đúng một nửa so với quy trình hai chặng của B4/B5 (2 210 bước). Do vậy, mức suy giảm -1.84% trên TextVQA của B3 (p = 0.0030) vừa phản ánh xung đột gradient trên một LoRA chung, vừa chịu tác động của ngân sách tiếp xúc/miền 0.5x. Việc bổ sung B3 (2 epoch) sẽ được thực thi tiếp tùy theo hạn mức compute unit còn lại sau khi ưu tiên hoàn thành B6 và M1.",
+                False,
+                True,
+            )
+        ],
+        size_pt=12.5,
+        space_before_pt=4,
+        space_after_pt=6,
+    )
+
+    # 3.2.1 Z0 heading & prose (Point #5)
+    p_321_2 = _find_paragraph_by_prefix(doc, "Kết quả cho thấy SmolVLM-500M-Base")
+    _replace_paragraph_runs(
+        p_321_2,
+        [
+            (
+                "Kết quả chuẩn hóa theo thước đo EvalAI + LOO và CI phân cụm cho thấy SmolVLM-500M-Base ở trạng thái đóng băng đạt 0.59% [0.36%, 0.87%] (cl. ±0.26%) DocVQA ANLS và 20.94% [19.41%, 22.43%] (cl. ±1.51%) TextVQA Official Acc (HM = 1.16%) trên tập NEW_validation. Trên tập kiểm thử độc lập NEW_test, điểm neo Z0 đạt 0.84% [0.55%, 1.18%] (cl. ±0.32%) DocVQA ANLS, 24.08% [22.65%, 25.40%] (cl. ±1.37%) TextVQA Official Acc và Harmonic Mean = 1.62%. Theo nguyên tắc phương pháp luận nghiêm ngặt, mức điểm khởi đầu thấp này không dùng để kết luận SmolVLM-500M-Base hoàn toàn không chứa dữ liệu VQA trong kho tiền huấn luyện, mà chứng minh mô hình đóng băng chưa được căn chỉnh định dạng trả lời ngắn cho tác vụ tài liệu và còn dư địa cải thiện rất rộng (~67–71% ANLS) để đo lường trung thực hiệu quả tinh chỉnh liên miền.",
+                False,
+                False,
+            )
+        ],
+        size_pt=13.0,
+        space_after_pt=6,
+    )
+
+    # 3.2.2 Cluster statistics explanation + OMML Equations (3.1), (3.2) + NEW_val / NEW_test tables (Point #6)
+    p_322_intro = _find_paragraph_by_prefix(doc, "Nhằm thiết lập hệ quy chiếu đầy đủ cho cả hai hướng chuyển giao")
+    _replace_paragraph_runs(
+        p_322_intro,
+        [
+            (
+                "Nhằm thiết lập hệ quy chiếu đầy đủ cho cả hai hướng chuyển giao, toàn bộ 5 kịch bản cơ sở B1–B5 trên SmolVLM-500M-Base (ebs64_v2, seed = 42, chế độ OCR-Free) đã được huấn luyện và đánh giá lại đồng bộ theo bộ chuẩn hóa chính thức EvalAIAnswerProcessor + 10-way Leave-One-Out (LOO) trên cả NEW_validation (3 141 DocVQA thuộc G = 421 cụm ucsf_document_id; 2 860 TextVQA thuộc G = 1 775 cụm image_id — Bảng 3.3) và tập kiểm thử độc lập giữ kín NEW_test (3 671 DocVQA thuộc G = 602 cụm ucsf_document_id; 3 980 TextVQA thuộc G = 2 537 cụm image_id — Bảng 3.4). Khoảng tin cậy Bootstrap 95% (B = 2 000) và kiểm định hoán vị ghép cặp hai phía (P = 5 000) đều thực thi ở cấp độ cụm (ucsf_document_id cho DocVQA; image_id cho TextVQA) theo công thức (3.1)–(3.2) nhằm loại bỏ thiên lệch giả định độc lập từng câu hỏi:",
+                False,
+                False,
+            )
+        ],
+        size_pt=13.0,
+        space_after_pt=4,
+    )
+    eq31_omml = (
+        _m_sub(_m_bar(_m_r("Δ", plain=True)), _m_r("g"))
+        + _m_r("=", plain=True)
+        + _m_frac(_m_r("1", plain=True), _m_delim(_m_sub(_m_r("C"), _m_r("g")), "|", "|"))
+        + _m_nary(
+            "\u2211",
+            _m_r("k") + _m_r("∈", plain=True) + _m_sub(_m_r("C"), _m_r("g")),
+            "",
+            _m_delim(_m_sub(_m_r("s"), _m_r("B,k")) + _m_r("-", plain=True) + _m_sub(_m_r("s"), _m_r("A,k"))),
+        )
+        + _m_r(",    ", plain=True)
+        + _m_sup(_m_r("T"), _m_r("(b)", plain=True))
+        + _m_r("=", plain=True)
+        + _m_frac(
+            _m_nary(
+                "\u2211",
+                _m_r("g") + _m_r("=1", plain=True),
+                _m_r("G"),
+                _m_subsup(_m_r("ξ"), _m_r("g"), _m_r("(b)", plain=True))
+                + _m_delim(_m_sub(_m_r("C"), _m_r("g")), "|", "|")
+                + _m_sub(_m_bar(_m_r("Δ", plain=True)), _m_r("g")),
+            ),
+            _m_nary(
+                "\u2211",
+                _m_r("g") + _m_r("=1", plain=True),
+                _m_r("G"),
+                _m_delim(_m_sub(_m_r("C"), _m_r("g")), "|", "|"),
+            ),
+        )
+    )
+    t_eq31 = _insert_equation_table_after(doc, p_322_intro, eq31_omml, "(3.1)")
+    eq32_omml = (
+        _m_sub(_m_r("p"), _m_r("cluster", plain=True))
+        + _m_r("=", plain=True)
+        + _m_frac(
+            _m_r("1+", plain=True)
+            + _m_nary(
+                "\u2211",
+                _m_r("b") + _m_r("=1", plain=True),
+                _m_r("P"),
+                _m_ds("I")
+                + _m_delim(
+                    _m_delim(_m_sup(_m_r("T"), _m_r("(b)", plain=True)), "|", "|")
+                    + _m_r("≥", plain=True)
+                    + _m_delim(_m_sub(_m_r("T"), _m_r("obs", plain=True)), "|", "|")
+                ),
+            ),
+            _m_r("P+1", plain=True),
+        )
+        + _m_r(",   ξ", plain=True)
+        + _m_r("∈{-1,+1},  P=5 000", plain=True)
+    )
+    p_eq31_anchor = OxmlElement("w:p")
+    t_eq31._tbl.addnext(p_eq31_anchor)
+    p_eq31_dummy = Paragraph(p_eq31_anchor, p_322_intro._parent)
+    t_eq32 = _insert_equation_table_after(doc, p_eq31_dummy, eq32_omml, "(3.2)")
+    p_eq31_dummy._p.getparent().remove(p_eq31_dummy._p)
+    # Remove any extra blank space, caption Bảng 3.2 -> Bảng 3.3 directly follows t_eq32!
+
+    # Rename old captions Bảng 3.2 -> Bảng 3.3, 3.3 -> 3.4, 3.4 -> 3.5, 3.5 -> 3.6, 3.6 -> 3.8, 3.7 -> 3.9, 3.8 -> 3.10
+    _replace_paragraph_runs(
+        p_cap_old32,
+        [("Bảng 3.3:", True, False), (" Tổng hợp kết quả định lượng Z0 và B1–B5 trên tập phát triển NEW_validation (EvalAI + LOO, Cluster 95% CI, seed = 42)", False, False)],
+        size_pt=12.5,
+        align=WD_ALIGN_PARAGRAPH.CENTER,
+        space_after_pt=4,
+    )
+    t_val = _find_table_by_text(doc, "0.4419")
+    _populate_table(
+        t_val,
+        headers=["Exp", "Miền huấn luyện", "DocVQA ANLS (95% Cluster CI)", "Doc Acc", "Text ANLS", "TextVQA Official Acc (95% Cluster CI)", "HM", "TG vs B1 (cl. p)", "FR vs B2 (cl. p)"],
+        rows=[
+            ["Z0", "Zero-Shot đóng băng", "0.59 [0.36, 0.87] (±0.26)", "0.11", "26.89", "20.94 [19.41, 22.43] (±1.51)", "1.16", "-32.90 (p=0.0002)", "+65.25 (p=0.0002)"],
+            ["B1", "Target-Only (TextVQA)", "44.19 [41.72, 46.43] (±2.36)", "22.62", "70.24", "53.84 [51.92, 55.73] (±1.90)", "48.54", "0.00", "+21.66 (p=0.0002)"],
+            ["B2", "Source-Only (DocVQA)", "65.85 [63.15, 68.53] (±2.69)", "37.95", "54.59", "38.44 [36.75, 40.17] (±1.71)", "48.54", "-15.40 (p=0.0002)", "0.00"],
+            ["B3", "Joint (Doc+Text, 1 ep)", "61.87 [59.09, 64.60] (±2.76)", "34.81", "68.94", "53.09 [51.21, 54.98] (±1.89)", "57.15", "-0.75 (p=0.2689)", "+3.98 (p=0.0002)"],
+            ["B4", "Seq. (Doc -> Text)", "57.26 [54.70, 59.90] (±2.60)", "31.64", "73.87", "58.54 [56.74, 60.31] (±1.79)", "57.89", "+4.70 (p=0.0002)", "+8.59 (p=0.0002)"],
+            ["B5", "Rev. Seq. (Text -> Doc)", "71.10 [68.32, 73.68] (±2.68)", "42.73", "64.65", "47.86 [45.93, 49.67] (±1.87)", "57.21", "-5.98 (p=0.0002)", "-5.25 (p=0.0002)"],
+        ],
+        col_widths_inches=[0.42, 1.05, 1.05, 0.50, 0.50, 1.05, 0.45, 0.72, 0.72],
+    )
+
+    _replace_paragraph_runs(
+        p_cap_old33,
+        [("Bảng 3.4:", True, False), (" Tổng hợp kết quả đánh giá chính thức trên tập kiểm thử độc lập NEW_test (EvalAI + LOO, Cluster 95% CI, %) — Ghi chú: đơn vị %", False, False)],
+        size_pt=12.5,
+        align=WD_ALIGN_PARAGRAPH.CENTER,
+        space_after_pt=4,
+    )
+    t_test = _find_table_by_text(doc, "0.5604")
+    _populate_table(
+        t_test,
+        headers=["Exp", "Miền huấn luyện", "DocVQA ANLS (95% Cluster CI)", "Doc Acc", "Text ANLS", "TextVQA Official Acc (95% Cluster CI)", "HM", "TG vs B1 (cl. p)", "FR vs B2 (cl. p)"],
+        rows=[
+            ["Z0", "Zero-Shot đóng băng", "0.84 [0.55, 1.18] (±0.32)", "0.13", "30.77", "24.08 [22.65, 25.40] (±1.37)", "1.62", "-30.60 (p=0.0002)", "+66.85 (p=0.0002)"],
+            ["B1", "Target-Only (TextVQA)", "43.09 [41.05, 45.23] (±2.09)", "22.51", "70.56", "54.68 [53.17, 56.22] (±1.52)", "48.20", "0.00", "+24.60 (p=0.0002)"],
+            ["B2", "Source-Only (DocVQA)", "67.69 [65.63, 69.84] (±2.11)", "39.55", "55.62", "39.77 [38.23, 41.23] (±1.50)", "50.10", "-14.91 (p=0.0002)", "0.00"],
+            ["B3", "Joint (Doc+Text, 1 ep)", "63.25 [61.25, 65.32] (±2.04)", "36.88", "68.69", "52.84 [51.36, 54.35] (±1.49)", "57.58", "-1.84 (p=0.0030)", "+4.44 (p=0.0002)"],
+            ["B4", "Seq. (Doc -> Text)", "56.04 [54.07, 57.99] (±1.96)", "31.25", "74.17", "58.96 [57.51, 60.45] (±1.47)", "57.46", "+4.28 (p=0.0002)", "+11.65 (p=0.0002)"],
+            ["B5", "Rev. Seq. (Text -> Doc)", "71.36 [69.27, 73.48] (±2.11)", "43.70", "64.33", "48.14 [46.54, 49.69] (±1.57)", "57.49", "-6.55 (p=0.0002)", "-3.67 (p=0.0002)"],
+        ],
+        col_widths_inches=[0.42, 1.05, 1.05, 0.50, 0.50, 1.05, 0.45, 0.72, 0.72],
+    )
+
+    _replace_paragraph_runs(
+        p_cap_old34,
+        [("Bảng 3.5:", True, False), (" Thống kê phần cứng, hội tụ loss và chi phí thời gian thực thi của các mô hình cơ sở B1–B5", False, False)],
+        size_pt=12.5,
+        align=WD_ALIGN_PARAGRAPH.CENTER,
+        space_after_pt=4,
+    )
+
+    p_322_sync = _find_paragraph_by_prefix(doc, "Đối chiếu đồng thời hai bảng kết quả")
+    _replace_paragraph_runs(
+        p_322_sync,
+        [
+            (
+                "Đối chiếu đồng thời hai bảng kết quả trên NEW_validation (Bảng 3.3) và tập kiểm thử độc lập NEW_test (Bảng 3.4, Hình 3.2 và Hình 3.3) cho thấy mọi xu hướng và xếp hạng đều tái lập nhất quán với biên độ sai lệch dưới ~1.9 điểm phần trăm, qua đó xác nhận 4 phát hiện thực nghiệm chính thức trên NEW_test:",
+                False,
+                False,
+            )
+        ],
+        size_pt=13.0,
+        space_after_pt=6,
+    )
+    p_h2_b2 = _find_paragraph_by_prefix(doc, "1. Kiểm chứng Giả thuyết H2")
+    _replace_paragraph_runs(
+        p_h2_b2,
+        [
+            ("1. Kiểm chứng Giả thuyết H2 trên NEW_test (Chuyển giao OOD từ tài liệu sang ảnh cảnh, B2 vs Z0): ", True, False),
+            (
+                "Dù mô hình B2 chỉ được huấn luyện độc quyền trên ảnh tài liệu DocVQA, hiệu năng TextVQA Official Acc tăng mạnh từ 24.08% (Z0) lên 39.77% (+15.69 điểm %, cluster p = 0.0002; 1 000 Thắng / 2 667 Hòa / 313 Thua) và TextVQA ANLS tăng từ 30.77% lên 55.62% (+24.85 điểm %), nhưng vẫn thấp hơn đáng kể so với mô hình chuyên biệt miền đích B1 (54.68%, Delta = -14.91%, p = 0.0002). Kết quả này xác nhận vững chắc Giả thuyết H2.",
+                False,
+                False,
+            ),
+        ],
+        size_pt=13.0,
+        space_after_pt=4,
+    )
+    p_h5_b3 = _find_paragraph_by_prefix(doc, "2. Kiểm chứng Giả thuyết H5")
+    _replace_paragraph_runs(
+        p_h5_b3,
+        [
+            ("2. Kiểm chứng Giả thuyết H5 trên NEW_test (Giảm quên tuần tự vs Negative Transfer & Budget B3): ", True, False),
+            (
+                "Huấn luyện gộp xen kẽ đa miền trên một LoRA chung (B3, 1 epoch = 1 105 bước) cắt giảm tốc độ quên miền nguồn xuống FR = +4.44% (so với +11.65% ở B4; bảo toàn DocVQA ANLS tại 63.25% vs 56.04%, p = 0.0002). Tuy nhiên, B3 suy giảm có ý nghĩa trên cả hai miền so với mô hình chuyên biệt: TextVQA giảm -1.84% so với B1 (52.84% vs 54.68%, cluster p = 0.0030; sample p = 0.0016) và DocVQA giảm -4.44% so với B2 (63.25% vs 67.69%, p = 0.0002), kèm lưu ý công bằng ngân sách Bảng 3.2 (0.5x lượt tiếp xúc/miền so với B4/B5). Kết quả này phù hợp với Giả thuyết H5.",
+                False,
+                False,
+            ),
+        ],
+        size_pt=13.0,
+        space_after_pt=4,
+    )
+    p_h3_b4 = _find_paragraph_by_prefix(doc, "3. Kiểm chứng Giả thuyết H3")
+    _replace_paragraph_runs(
+        p_h3_b4,
+        [
+            ("3. Kiểm chứng Giả thuyết H3 trên NEW_test (Đánh đổi Transfer Gain – Forgetting trong B4): ", True, False),
+            (
+                "Khởi tạo từ B2 rồi tinh chỉnh tiếp sang TextVQA (B4) đưa TextVQA Official Acc lên đỉnh 58.96% [57.51%, 60.45%] (CI phân cụm ±1.47%; TextVQA ANLS = 74.17%), vượt B1 (54.68%) tới TG = +4.28 điểm % (cluster p = 0.0002; 496 Thắng / 3 184 Hòa / 300 Thua). Đổi lại, B4 chịu hiện tượng quên tri thức rõ rệt trên miền nguồn với FR = +11.65% (DocVQA ANLS giảm từ 67.69% xuống 56.04%, cluster p = 0.0002; 419 Thắng / 2 249 Hòa / 1 003 Thua), xác nhận hoàn toàn Giả thuyết H3.",
+                False,
+                False,
+            ),
+        ],
+        size_pt=13.0,
+        space_after_pt=4,
+    )
+    p_asym_b5 = _find_paragraph_by_prefix(doc, "4. Xác nhận tính bất đối xứng")
+    _replace_paragraph_runs(
+        p_asym_b5,
+        [
+            ("4. Xác nhận tính bất đối xứng hai chiều mạnh mẽ trên NEW_test (B5 vs B4): ", True, False),
+            (
+                "Đảo chiều thứ tự huấn luyện sang B5 (TextVQA -> DocVQA) tạo chuyển giao ngược tích cực mạnh lên DocVQA với tốc độ quên âm FR = -3.67% (DocVQA ANLS đạt 71.36% [69.27%, 73.48%], vượt B2 = 67.69% tới +3.67%, cluster p = 0.0002), nhưng đánh đổi sụt giảm TextVQA Official Acc xuống 48.14% (TG = -6.55% so với B1 và -10.83% so với B4, cluster p = 0.0002).",
+                False,
+                False,
+            ),
+        ],
+        size_pt=13.0,
+        space_after_pt=4,
+    )
+
+    # 3.2.3.1 Pairwise Table (now Bảng 3.6) + 3-Tier Status Matrix (NEW Bảng 3.7) (Points #1, #2, #6, #8)
+    p_3231_1 = _find_paragraph_by_prefix(doc, "Bảng 3.5 tổng hợp chi tiết kết quả kiểm định")
+    _replace_paragraph_runs(
+        p_3231_1,
+        [
+            (
+                "Bảng 3.6 tổng hợp chi tiết kết quả kiểm định hoán vị ghép cặp hai phía ở cấp độ cụm (P = 5 000 hoán vị theo ucsf_document_id G = 602 cho DocVQA và image_id G = 2 537 cho TextVQA, alpha = 0.05) trên toàn bộ tập kiểm thử độc lập NEW_test. Tất cả sáu cặp đối chứng cốt lõi đều đạt ý nghĩa thống kê rất cao (cluster p <= 0.0016).",
+                False,
+                False,
+            )
+        ],
+        size_pt=13.0,
+        space_after_pt=4,
+    )
+    _replace_paragraph_runs(
+        p_cap_old35,
+        [("Bảng 3.6:", True, False), (" Kết quả kiểm định hoán vị ghép cặp theo cụm hai phía (5 000 hoán vị) và thống kê Thắng/Hòa/Thua trên NEW_test", False, False)],
+        size_pt=12.5,
+        align=WD_ALIGN_PARAGRAPH.CENTER,
+        space_after_pt=4,
+    )
+    t_pw = _find_table_by_text(doc, "Đánh giá H2 (OOD Transfer)")
+    _populate_table(
+        t_pw,
+        headers=["Cặp so sánh (a -> b)", "Mục tiêu kiểm định", "DocVQA Delta (cluster p)", "DocVQA W/T/L", "TextVQA Delta (cluster p)", "TextVQA W/T/L"],
+        rows=[
+            ["Z0 -> B2", "H2 (OOD Transfer)", "+66.85% (p=0.0002)", "2 627 / 1 035 / 9", "+15.69% (p=0.0002)", "1 000 / 2 667 / 313"],
+            ["B1 -> B4", "H3 (Transfer Gain)", "+12.95% (p=0.0002)", "986 / 2 322 / 363", "+4.28% (p=0.0002)", "496 / 3 184 / 300"],
+            ["B3 -> B4", "Sequential vs. Joint", "-7.21% (p=0.0002)", "503 / 2 294 / 874", "+6.13% (p=0.0002)", "556 / 3 136 / 288"],
+            ["B1 -> B3", "H5 (Negative Transfer)", "+20.16% (p=0.0002)", "1 286 / 2 072 / 313", "-1.84% (p=0.0016)", "314 / 3 270 / 396"],
+            ["B2 -> B5", "H3 (Reverse Transfer)", "+3.67% (p=0.0002)", "653 / 2 613 / 405", "+8.37% (p=0.0002)", "715 / 2 905 / 360"],
+            ["B4 -> B5", "Bất đối xứng 2 chiều", "+15.32% (p=0.0002)", "1 139 / 2 214 / 318", "-10.83% (p=0.0002)", "316 / 2 831 / 833"],
+        ],
+        col_widths_inches=[0.95, 1.25, 1.10, 0.95, 1.15, 0.95],
+    )
+
+    p_scope_m13 = _find_paragraph_by_prefix(doc, "Phạm vi triển khai của nhóm kiến trúc đề xuất M1–M3")
+    _replace_paragraph_runs(
+        p_scope_m13,
+        [
+            ("Phân tách rạch ròi kết quả thực nghiệm hoàn tất, hàng đợi GPU ưu tiên (B6 & M1) và nguyên mẫu mã nguồn: ", True, False),
+            (
+                "Nhằm minh bạch tuyệt đối tiến độ nghiên cứu theo góp ý phản biện (tránh dàn trải M2/M3 khi chưa có kết quả GPU), Bảng 3.7 tổng hợp ba tầng trạng thái hiện tại của toàn bộ các thành phần kỹ thuật. Cụ thể: (i) Nhóm baseline Z0, B1–B5, chuỗi học ít mẫu B1/B4, phân tích lỗi 200/200 và ứng dụng DEMO/ đã hoàn tất toàn diện; (ii) Cặp thí nghiệm ưu tiên B6 (Independent Dual-LoRA B2+B1 + Hard Router) và M1 (Anchor-Stabilized Dual-LoRA + Soft Router) cùng hai phép cắt bỏ định tuyến (B6_soft, M1_hard) đã được sửa lỗi cấu hình sập định tuyến, kiểm thử 29/29 smoke test trên CPU và sẵn sàng trong Notebook 04_M1_M3_CrossVQA_Proposed.ipynb cho phiên chạy GPU Colab (~258 CU khả dụng). Phân tích cận trên toán học từ hai adapter đơn miền B2 (67.69% Doc) và B1 (54.68% Text) cho thấy ngay cả một Oracle Hard Router lý tưởng cũng chỉ đạt Harmonic Mean 60.49% với TG = 0.00%, chứng minh sự cần thiết về mặt lý thuyết của M1 Soft Router nhằm hợp nhất giữ nguyên DocVQA như B2 đồng thời kế thừa chuyển giao dương (+4.28% TG) như B4; (iii) Các nhánh M2, M3, Given-OCR và InfoNCE được giữ ở mức nguyên mẫu mã nguồn đã kiểm thử đơn vị (unverified on full GPU).",
+                False,
+                False,
+            ),
+        ],
+        size_pt=13.0,
+        space_after_pt=6,
+    )
+    p_cap_37_new = _insert_paragraph_after(
+        p_scope_m13,
+        [("Bảng 3.7:", True, False), (" Ma trận 3 tầng trạng thái nghiên cứu: Kết quả hoàn tất, Hàng đợi GPU (B6/M1) và Nguyên mẫu mã nguồn", False, False)],
+        size_pt=12.5,
+        align=WD_ALIGN_PARAGRAPH.CENTER,
+        space_before_pt=4,
+        space_after_pt=4,
+    )
+    _insert_table_after(
+        doc,
+        p_cap_37_new,
+        headers=["Tầng trạng thái", "Thành phần / Cấu hình", "Trạng thái thực nghiệm & Kiểm chứng", "Đóng góp trong báo cáo"],
+        rows=[
+            [
+                "Tầng 1: Kết quả thực nghiệm hoàn tất (Đã đánh giá NEW_test)",
+                "Z0 (SmolVLM), B1–B5, Few-Shot B1/B4 (1%–25%), Phân tích lỗi 200/200 B4, DEMO/",
+                "Đã huấn luyện & đánh giá đầy đủ trên Colab + HF Hub; kiểm thử thống kê phân cụm (G=602 / G=2 537); rà soát trực quan 200/200 mẫu.",
+                "Kết quả định lượng & định tính chính thức (Bảng 3.3–3.10, Hình 3.1–3.9, Chương 4).",
+            ],
+            [
+                "Tầng 2: Hàng đợi GPU ưu tiên (Đã chuẩn bị cấu hình & smoke-test)",
+                "B6 (Hard Router B2+B1), M1 (Soft Router + 1:4 Anchor), biến thể suy luận B6_soft & M1_hard",
+                "Đã cài đặt & pass 29/29 test CPU; sẵn sàng trên Colab Notebook 04_ (Oracle Hard-Router B2+B1 trên lý thuyết: 67.69% Doc / 54.68% Text / 60.49% HM / 0% TG — chờ chạy router thực).",
+                "Kiểm chứng trực tiếp lợi ích Soft Router vs. Hard Router với hạn mức 258 CU khả dụng (không suy diễn kết quả GPU chưa chạy).",
+            ],
+            [
+                "Tầng 3: Nguyên mẫu mã nguồn (Chưa kiểm chứng GPU quy mô lớn)",
+                "M2 (MK-MMD / InfoNCE + Alignment Rank 64), M3 (Curriculum 3D), Given-OCR (--include_ocr), B3 (2 ep)",
+                "Đã cài đặt trong TRAIN/src/ & pass kiểm thử đơn vị CPU; chủ động dừng mở rộng đồng thời M2/M3 theo phản biện hướng dẫn.",
+                "Đóng góp kỹ thuật ở mức nguyên mẫu tái lập; B3 (2 ep) thực thi có điều kiện sau B6/M1.",
+            ],
+        ],
+        col_widths_inches=[1.40, 1.50, 2.00, 1.50],
+    )
+
+    # 3.2.3.2 Few-Shot H4 REFUTED (Point #4 & #6)
+    _replace_paragraph_runs(
+        p_cap_old36,
+        [("Bảng 3.8:", True, False), (" Ma trận đánh giá hiệu quả học ít mẫu (Few-Shot Learning Curve 1%–100% TextVQA) trên tập NEW_test (EvalAI + LOO, Cluster p)", False, False)],
+        size_pt=12.5,
+        align=WD_ALIGN_PARAGRAPH.CENTER,
+        space_after_pt=4,
+    )
+    t_fs = _find_table_by_text(doc, "1% (328 / 208)")
+    _populate_table(
+        t_fs,
+        headers=["Tỷ lệ TextVQA (Q / Ảnh)", "B1 Doc ANLS", "B1 Text Acc", "B1 HM", "B4 Doc ANLS", "B4 Text Acc", "B4 HM", "Delta Text (B4-B1, cl. p)", "Delta HM"],
+        rows=[
+            ["1% (328 / 208)", "1.42%", "44.59%", "2.76%", "58.30%", "43.97%", "50.13%", "-0.63% (p=0.3583)", "+47.37%"],
+            ["5% (1 637 / 1 040)", "13.70%", "48.36%", "21.35%", "57.18%", "47.82%", "52.08%", "-0.54% (p=0.4001)", "+30.73%"],
+            ["10% (3 277 / 2 081)", "26.78%", "50.08%", "34.90%", "58.91%", "49.65%", "53.89%", "-0.43% (p=0.5017)", "+18.99%"],
+            ["25% (8 191 / 5 202)", "41.61%", "52.83%", "46.55%", "53.77%", "50.54%", "52.10%", "-2.30% (p=0.0006)", "+5.55%"],
+            ["100% (32 762 / 20 807)", "43.09%", "54.68%", "48.20%", "56.04%", "58.96%", "57.46%", "+4.28% (p=0.0002)", "+9.26%"],
+        ],
+        col_widths_inches=[1.15, 0.60, 0.62, 0.55, 0.62, 0.62, 0.55, 1.15, 0.60],
+    )
+
+    p_fs_1 = _find_paragraph_by_prefix(doc, "1. Áp đảo toàn diện về hiệu năng cân bằng đa miền")
+    _replace_paragraph_runs(
+        p_fs_1,
+        [
+            ("1. Lợi thế cân bằng đa miền (Harmonic Mean) xuất phát từ bảo toàn miền nguồn: ", True, False),
+            (
+                "Ở mọi ngưỡng từ 1% đến 100%, B4 vượt trội B1 về Harmonic Mean (+47.37% ở 1% với 50.13% > 100% B1 là 48.20%; +30.73% ở 5%; +18.99% ở 10%; +5.55% ở 25%; +9.26% ở 100%). Tuy nhiên, ưu thế này bắt nguồn trực tiếp từ việc B4 duy trì sẵn 53.77%–58.91% DocVQA ANLS kế thừa từ B2, trong khi B1 ở mức 1% gần như không đọc được tài liệu (1.42%).",
+                False,
+                False,
+            ),
+        ],
+        size_pt=13.0,
+        space_after_pt=4,
+    )
+    p_fs_2 = _find_paragraph_by_prefix(doc, "2. Ba chế độ động học trên thước đo đơn miền TextVQA")
+    _replace_paragraph_runs(
+        p_fs_2,
+        [
+            ("2. Đường cong đơn miền TextVQA Official Accuracy across 1%–100%: ", True, False),
+            (
+                "Trên thước đo TextVQA Official Acc, B4 không tạo được lợi thế chuyển giao dương trong toàn bộ vùng ít mẫu 1%–25%: (i) Vùng 1%–10% đi ngang không khác biệt thống kê (-0.63% p=0.3583; -0.54% p=0.4001; -0.43% p=0.5017); (ii) Mốc 25% (256 bước) rơi xuống điểm trũng giao thoa âm có ý nghĩa thống kê (-2.30%, 50.54% vs 52.83%, cluster p=0.0006) trùng lúc DocVQA của B4 hạ thấp nhất (53.77%); và (iii) Chuyển giao dương (+4.28%, 58.96% vs 54.68%, p=0.0002) chỉ xuất hiện khi đạt đủ toàn bộ ngân sách 100% (1 024 bước).",
+                False,
+                False,
+            ),
+        ],
+        size_pt=13.0,
+        space_after_pt=4,
+    )
+    p_fs_3 = _find_paragraph_by_prefix(doc, "3. Tái lập chặt chẽ giữa NEW_validation và NEW_test")
+    _replace_paragraph_runs(
+        p_fs_3,
+        [
+            ("3. Kết luận BÁC BỎ Giả thuyết H4 trên chế độ ít mẫu TextVQA: ", True, False),
+            (
+                "Đối chiếu đúng với tiêu chí bác bỏ đã đăng ký trước ở Phần Mở đầu (đường cong Transfer Gain TG trên {1%, 5%, 10%, 25%} phẳng hoặc âm), kết quả trên cả NEW_test lẫn NEW_validation (-1.79% ở 25%) bắt buộc đi đến kết luận BÁC BỎ Giả thuyết H4 trên độ đo hiệu năng miền đích TextVQA trong điều kiện ít mẫu. Tinh chỉnh tuần tự thuần túy (B4) không đẩy nhanh khả năng học TextVQA khi thiếu nhãn; ưu thế Harmonic Mean là hệ quả bảo toàn tri thức nguồn B2, đồng thời điểm trũng âm -2.30% tại 25% củng cố thêm động lực thiết kế bộ định tuyến M1 và thí nghiệm B6.",
+                False,
+                False,
+            ),
+        ],
+        size_pt=13.0,
+        space_after_pt=6,
+    )
+
+    p_3233_pareto = _find_paragraph_by_prefix(doc, "Phân tích biên Pareto hai miền:")
+    _replace_paragraph_runs(
+        p_3233_pareto,
+        [
+            ("Phân tích biên Pareto hai miền: ", True, False),
+            (
+                "Trên mặt phẳng (DocVQA ANLS, TextVQA Official Acc), các cấu hình đa miền hình thành mặt trận Pareto vượt trội hẳn so với B1 (HM = 48.20%) và B2 (HM = 50.10%). Cụ thể, B3 (63.25% / 52.84%, HM = 57.58%), B5 (71.36% / 48.14%, HM = 57.49%) và B4 (56.04% / 58.96%, HM = 57.46%) hội tụ sát cùng một dải Harmonic Mean (~57.5%) nhưng đại diện cho ba cực đánh đổi khác nhau: B4 tối ưu TextVQA, B5 tối ưu DocVQA, còn B3 cân bằng giữa hai miền nhưng chịu nhược điểm tiếp xúc/miền 0.5x.",
+                False,
+                False,
+            ),
+        ],
+        size_pt=13.0,
+        space_after_pt=6,
+    )
+
+    # 3.3.1 Slice Diagnostics (Bảng 3.9) & 200/200 Error Taxonomy (Bảng 3.10 + Hình 3.8 + Hình 3.9) (Point #7)
+    p_331_intro = _find_paragraph_by_prefix(doc, "Nhằm giải mã cơ chế đằng sau các con số tổng hợp ở Bảng 3.3")
+    _replace_paragraph_runs(
+        p_331_intro,
+        [
+            (
+                "Nhằm giải mã cơ chế đằng sau các con số tổng hợp ở Bảng 3.4, đồ án tiến hành hai bước chẩn đoán hoàn chỉnh trên tập kiểm thử độc lập NEW_test: (1) phân rã hiệu năng theo phân nhóm dữ liệu (slice_error_analysis.py — Bảng 3.9 và Hình 3.7) và (2) lấy mẫu phân tầng 200 trường hợp dự đoán sai của mô hình B4 (100 DocVQA + 100 TextVQA) theo chuẩn EvalAI + LOO để kiểm tra trực quan ảnh gốc 100% (200/200 mẫu, 0 mẫu chưa gán nhãn) theo khung phân loại 7 lớp E1–E7, kèm bộ kiểm tra chéo mù đôi (Partner Blind Check Kit — Bảng 3.10, Hình 3.8 và Hình 3.9).",
+                False,
+                False,
+            )
+        ],
+        size_pt=13.0,
+        space_after_pt=6,
+    )
+    _replace_paragraph_runs(
+        p_cap_old37,
+        [("Bảng 3.9:", True, False), (" Phân tích hiệu năng chi tiết theo phân nhóm dữ liệu (Slice Diagnostics) trên tập NEW_test (EvalAI + LOO)", False, False)],
+        size_pt=12.5,
+        align=WD_ALIGN_PARAGRAPH.CENTER,
+        space_after_pt=4,
+    )
+    t_slice = _find_table_by_text(doc, "sparse_1_15")
+    _populate_table(
+        t_slice,
+        headers=["Tập / Nhóm phân tích", "Phân nhóm (Slice)", "N", "B1", "B2", "B3", "B4", "B5"],
+        rows=[
+            ["DocVQA — Mật độ OCR", "sparse_1_15", "27", "62.79", "64.72", "60.32", "65.52", "67.43"],
+            ["DocVQA — Mật độ OCR", "medium_16_100", "1 087", "48.15", "71.98", "67.36", "60.64", "77.08"],
+            ["DocVQA — Mật độ OCR", "dense_gt100", "2 557", "40.73", "65.89", "61.53", "53.98", "68.97"],
+            ["DocVQA — Loại đáp án", "numeric", "870", "39.97", "64.43", "59.96", "54.37", "67.90"],
+            ["DocVQA — Loại đáp án", "long_3plus_words", "1 348", "44.28", "69.90", "65.72", "57.30", "73.45"],
+            ["TextVQA — Mật độ OCR", "sparse_1_15", "2 814", "56.04", "39.58", "54.07", "59.72", "48.63"],
+            ["TextVQA — Mật độ OCR", "medium_16_100", "1 088", "51.42", "40.52", "50.11", "57.40", "46.96"],
+            ["TextVQA — Dạng câu hỏi", "where", "67", "44.78", "31.49", "43.28", "54.33", "40.45"],
+            ["TextVQA — Dạng câu hỏi", "how_many_much", "118", "51.10", "27.80", "43.98", "58.90", "41.36"],
+            ["TextVQA — Loại đáp án", "numeric", "609", "63.51", "49.54", "62.23", "67.93", "58.74"],
+            ["TextVQA — Đồng thuận nhãn", "high_8_10", "2 208", "63.97", "48.08", "61.87", "68.79", "57.22"],
+            ["TextVQA — Đồng thuận nhãn", "low_le_4", "573", "32.57", "22.58", "30.86", "35.27", "26.75"],
+        ],
+        col_widths_inches=[1.45, 1.15, 0.55, 0.65, 0.65, 0.65, 0.65, 0.65],
+    )
+
+    p_slice_note = _find_paragraph_by_prefix(doc, "Phát hiện chính từ Slice Diagnostics")
+    _replace_paragraph_runs(
+        p_slice_note,
+        [
+            ("Phát hiện chính từ Slice Diagnostics (Bảng 3.9): ", True, False),
+            (
+                "Trên TextVQA (theo thước đo EvalAI + LOO), lợi thế chuyển giao của B4 so với B1 tập trung mạnh nhất ở nhóm ảnh cảnh mật độ chữ trung bình medium_16_100 (57.40% vs 51.42%, +5.98%), câu hỏi định vị không gian where (54.33% vs 44.78%, +9.55%), định lượng how_many_much (58.90% vs 51.10%, +7.80%) và câu trả lời số numeric (67.93% vs 63.51%, +4.42%). Ngược lại, sự suy giảm DocVQA của B4 (-11.65% so với B2) tập trung tại các trang dày đặc dense_gt100 (-11.91%) và medium_16_100 (-11.34%), trong khi nhóm trang thưa chữ sparse_1_15 (N = 27) ghi nhận chuyển giao dương nhẹ (+0.80%).",
+                False,
+                False,
+            ),
+        ],
+        size_pt=13.0,
+        space_after_pt=6,
+    )
+
+    _replace_paragraph_runs(
+        p_cap_old38,
+        [("Bảng 3.10:", True, False), (" Phân bố hoàn chỉnh 200/200 mẫu lỗi phân tầng của mô hình B4 theo khung 7 lớp (E1–E7) trên NEW_test (0 mẫu chưa gán)", False, False)],
+        size_pt=12.5,
+        align=WD_ALIGN_PARAGRAPH.CENTER,
+        space_after_pt=4,
+    )
+    t_err = _find_table_by_text(doc, "Nhiễu quang học / mờ chữ")
+    _populate_table(
+        t_err,
+        headers=["Lớp lỗi", "Mô tả nhóm nguyên nhân (Đã kiểm tra trực quan 200/200 ảnh)", "DocVQA (N=100)", "TextVQA (N=100)", "Tổng cộng (N=200)"],
+        rows=[
+            ["E1", "Nhiễu quang học / mờ chữ / biến dạng góc chụp (Optical / blurring artifacts)", "11 (11.0%)", "38 (38.0%)", "49 (24.5%)"],
+            ["E2", "Nhầm lẫn ngữ cảnh vật thể – chữ / sai chọn thực thể (Scene-object reasoning)", "7 (7.0%)", "28 (28.0%)", "35 (17.5%)"],
+            ["E3", "Sai duyệt bố cục 2D / bảng biểu / cặp khóa-giá trị (Spatial grid traversal)", "65 (65.0%)", "2 (2.0%)", "67 (33.5%)"],
+            ["E4", "Sai lệch định dạng / số ít-nhiều / cắt ghép cụm từ (Formatting mismatch)", "12 (12.0%)", "13 (13.0%)", "25 (12.5%)"],
+            ["E5", "Giới hạn trần của bộ OCR / chữ quá nhỏ mất khả năng nhận diện ngoài ảnh", "0 (0.0%)", "4 (4.0%)", "4 (2.0%)"],
+            ["E6", "Mơ hồ đáp án chuẩn / mâu thuẫn giữa các người gán nhãn tham chiếu", "0 (0.0%)", "11 (11.0%)", "11 (5.5%)"],
+            ["E7", "Cắt cụt chuỗi sinh token (max_new_tokens=32) / suy giảm khi nén độ phân giải", "5 (5.0%)", "4 (4.0%)", "9 (4.5%)"],
+            ["Tổng", "Đã kiểm tra trực quan & xác nhận đầy đủ (Chưa gán: 0 / 200)", "100 (100.0%)", "100 (100.0%)", "200 (100.0%)"],
+        ],
+        col_widths_inches=[0.60, 2.75, 1.00, 1.00, 1.05],
+    )
+
+    p_fig38_cap = _find_paragraph_by_prefix(doc, "Hình 3.8:", start_idx=250)
+    _replace_paragraph_runs(
+        p_fig38_cap,
+        [("Hình 3.8:", True, False), (" Phân bố hoàn chỉnh khung phân loại lỗi 7 lớp (E1–E7) cho 200/200 mẫu lỗi phân tầng của mô hình B4 trên NEW_test.", False, True)],
+        size_pt=12.5,
+        align=WD_ALIGN_PARAGRAPH.CENTER,
+        space_after_pt=6,
+    )
+
+    p_err_note = _find_paragraph_by_prefix(doc, "Nhận định sơ bộ từ phân loại lỗi tự động")
+    _replace_paragraph_runs(
+        p_err_note,
+        [
+            ("Kết quả rà soát trực quan 200/200 mẫu lỗi và Thiết kế kiểm tra chéo mù đôi (Bảng 3.10, Hình 3.8 & Hình 3.9): ", True, False),
+            (
+                "Sau khi loại bỏ sai số giả tạo của hàm chấm điểm cũ, số lỗi định dạng bề mặt E4 trên TextVQA đã giảm mạnh từ 40 mẫu xuống còn 13 mẫu (13.0%), bộc lộ đúng nguyên nhân gốc sau khi kiểm tra trực quan toàn bộ 200/200 ảnh gốc từ three-splits (0 mẫu chưa gán): (i) Trên DocVQA, 65.0% lỗi tập trung ở lớp E3 (sai duyệt cấu trúc bảng biểu hai chiều, lệch dòng/cột trên hóa đơn và biểu mẫu dày đặc), phản ánh trực tiếp hệ quả quên cấu trúc không gian 2D sau khi chuyển giao sang TextVQA; (ii) Trên TextVQA, hai nút thắt chi phối là E1 (38.0% — chữ cong, mờ quang học, chữ nhỏ trên biển báo) và E2 (28.0% — chọn nhầm thực thể chữ cạnh tranh trong cảnh phức tạp), bên cạnh 11.0% (E6) do bất đồng thuận nhãn gốc. Ngoài bản tổng hợp hoàn chỉnh (error_taxonomy_200_B4.csv), nhóm thiết kế riêng bộ công cụ rà soát ngoại tuyến không phụ thuộc máy chủ (EVALUATION/ALT_THREE_SPLITS/results/test/error_review_kit/) gồm 200 ảnh gốc, 13 bảng tổng hợp ảnh và 2 giao diện trình duyệt tách biệt cho từng thành viên (partner_1_tung_110.html và partner_2_tai_110.html, giao thoa 20 mẫu ngẫu nhiên để tính hệ số đồng thuận liên quan sát viên Cohen's kappa via summarize_error_taxonomy.py --merge_partner_csvs).",
+                False,
+                False,
+            ),
+        ],
+        size_pt=13.0,
+        space_after_pt=6,
+    )
+
+    # Embed Hình 3.9 qualitative E1-E7 collage right after p_err_note!
+    collage_path = _PROJECT_ROOT / "EVALUATION/ALT_THREE_SPLITS/results/test/error_review_kit/qualitative_examples_E1_to_E7.png"
+    _insert_image_and_caption(
+        p_err_note,
+        collage_path,
+        "Hình 3.9:",
+        "Minh họa trực quan các trường hợp lỗi điển hình trên tập kiểm thử độc lập NEW_test đại diện cho đầy đủ 7 nhóm nguyên nhân E1–E7 của mô hình B4.",
+        width_inches=6.0,
+    )
+
+    # 3.4 Tiểu kết chương 3 (Points #4, #5, #6, #7, #8)
+    p_34_intro = _find_paragraph_by_prefix(doc, "Chương 3 đã hoàn tất đánh giá thực nghiệm")
+    _replace_paragraph_runs(
+        p_34_intro,
+        [
+            (
+                "Chương 3 đã hoàn tất đánh giá thực nghiệm trên mô hình nền tảng gọn nhẹ SmolVLM-500M-Base (thuần 16-bit, seed = 42) trên cả NEW_validation lẫn tập kiểm thử độc lập NEW_test (3 671 DocVQA và 3 980 TextVQA) theo thước đo chuẩn hóa EvalAI + LOO và kiểm định phân cụm:",
+                False,
+                False,
+            )
+        ],
+        size_pt=13.0,
+        space_after_pt=4,
+    )
+    p_34_h1 = _find_paragraph_by_prefix(doc, "H1 (Phân tách miền tiềm ẩn):")
+    _replace_paragraph_runs(
+        p_34_h1,
+        [("H1 (Phân tách miền tiềm ẩn): ", True, False), ("Xác nhận hoàn toàn (RKHS MMD = 0.9186, Proxy A-distance = 1.9924, 99.81%) cùng mức neo Z0 trên NEW_test là 0.84% DocVQA ANLS và 24.08% TextVQA Official Acc (dư địa lớn để đo chuyển giao, không suy diễn độ sạch tiền huấn luyện từ Z0).", False, False)],
+        size_pt=13.0,
+        space_after_pt=4,
+    )
+    p_34_h2 = _find_paragraph_by_prefix(doc, "H2 (Chuyển giao OOD từ tài liệu")
+    _replace_paragraph_runs(
+        p_34_h2,
+        [("H2 (Chuyển giao OOD từ tài liệu sang cảnh tự nhiên): ", True, False), ("Xác nhận hoàn toàn (B2 đạt 39.77% TextVQA Official Acc, +15.69% so với Z0, cluster p = 0.0002, nhưng dưới B1 = 54.68%).", False, False)],
+        size_pt=13.0,
+        space_after_pt=4,
+    )
+    p_34_h3 = _find_paragraph_by_prefix(doc, "H3 (Đánh đổi Transfer Gain")
+    _replace_paragraph_runs(
+        p_34_h3,
+        [("H3 (Đánh đổi Transfer Gain – Forgetting & Bất đối xứng): ", True, False), ("Xác nhận hoàn toàn (B4 đạt TG = +4.28% lên 58.96% với p = 0.0002 nhưng chịu FR = +11.65%; đảo chiều B5 tạo chuyển giao ngược FR = -3.67% lên 71.36% DocVQA ANLS nhưng giảm -6.55% TextVQA).", False, False)],
+        size_pt=13.0,
+        space_after_pt=4,
+    )
+    p_34_h4 = _find_paragraph_by_prefix(doc, "H4 (Hiệu quả học ít mẫu")
+    _replace_paragraph_runs(
+        p_34_h4,
+        [("H4 (Ưu thế chuyển giao ít mẫu trên TextVQA 1%–25%): ", True, False), ("BỊ BÁC BỎ theo tiêu chí đăng ký trước — hiệu năng TextVQA đơn miền của B4 không cải thiện tại 1%–10% (-0.63% đến -0.43%, p = 0.358–0.502) và giảm có ý nghĩa tại 25% (-2.30%, p = 0.0006), chỉ dương ở 100% (+4.28%, p = 0.0002); ưu thế Harmonic Mean bắt nguồn từ bảo toàn điểm nguồn B2.", False, False)],
+        size_pt=13.0,
+        space_after_pt=4,
+    )
+    p_34_h5 = _find_paragraph_by_prefix(doc, "H5 (Huấn luyện gộp B3")
+    _replace_paragraph_runs(
+        p_34_h5,
+        [("H5 (Huấn luyện gộp B3 & Negative Transfer): ", True, False), ("Phù hợp xu hướng (B3 giảm quên xuống FR = +4.44% < +11.65% nhưng suy giảm -1.84% TextVQA p = 0.0030 và -4.44% DocVQA p = 0.0002), kèm ghi nhận B3 1 epoch chỉ bằng 0.5x lượt tiếp xúc/miền so với B4/B5, là động lực trực tiếp để chạy cặp B6 (Hard Router) và M1 (Soft Router).", False, False)],
+        size_pt=13.0,
+        space_after_pt=6,
+    )
+
+    # ------------------------------------------------------------------
+    # 7. Chương IV & KẾT QUẢ ĐẠT ĐƯỢC (Points #1, #2, #4, #5, #6, #7, #8, #9)
+    # ------------------------------------------------------------------
+    p_41_intro = _find_paragraph_by_prefix(doc, "Nhằm trực quan hóa năng lực")
+    _replace_paragraph_runs(
+        p_41_intro,
+        [
+            (
+                "Nhằm trực quan hóa năng lực đọc hiểu văn bản liên miền và minh họa trực tiếp hiện tượng chuyển giao – quên tri thức giữa các cấu hình thực nghiệm đã hoàn tất ở Chương 3, hệ thống ứng dụng CrossVQA Demo (thư mục DEMO/) đã được xây dựng hoàn chỉnh theo hai pha: Pha 1 (Gradio 6 trên lõi dùng chung DEMO/core/) và Pha 2 (FastAPI OpenAPI 3.1 tại DEMO/api/). Bộ chấm điểm tương tác DEMO/core/metrics_bridge.py đồng bộ trực tiếp hàm EvalAIAnswerProcessor + 10-way LOO từ TRAIN/src/metrics.py, phục vụ toàn bộ 14 cấu hình đã hoàn tất trên SmolVLM-500M-Base từ gamusa/crossvqa-checkpoints (Z0, B1–B5 và 8 điểm ít mẫu 1%–25%), trong khi cặp B6/M1 đang chờ lượt chạy Colab để tích hợp bổ sung còn M2–M3 nằm ngoài phạm vi triển khai đồ án hiện tại. Bảng 4.1 tóm tắt năm tầng kiến trúc.",
+                False,
+                False,
+            )
+        ],
+        size_pt=13.0,
+        space_after_pt=6,
+    )
+
+    p_tab3_flow = _find_paragraph_by_prefix(doc, "Tab 2 (Cross-Domain Arena)")
+    _replace_paragraph_runs(
+        p_tab3_flow,
+        [
+            ("Tab 2 (Cross-Domain Arena) & Tab 3 (Few-Shot Scaling): ", True, False),
+            (
+                "Trên cùng ảnh textvqa_680 (Hình 4.2), Tab 2 chạy song song 5 cấu hình Z0, B1, B2, B4 và B3 thông qua cơ chế hoán đổi adapter nóng: Z0 không đọc được nhãn hàng, B1 bị nhiễu bởi chữ 'cargolux', B2 đọc nhầm 'LXSCV', B3 dự đoán 'jetpack', trong khi B4 đọc đúng 'schenker'. Trên Tab 3 (Hình 4.3), đối chứng ít mẫu 1%–100% cho thấy cả B1 lẫn B4 còn dao động ở vùng 1%–25% trước khi B4 hội tụ tới 'schenker' ở mức 100%, nhất quán với kết quả bác bỏ giả thuyết ưu thế đơn miền ở vùng 1%–25% tại Bảng 3.8.",
+                False,
+                False,
+            ),
+        ],
+        size_pt=13.0,
+        space_after_pt=4,
+    )
+
+    p_k1 = _find_paragraph_by_prefix(doc, "1. Định lượng khoảng cách miền")
+    _replace_paragraph_runs(
+        p_k1,
+        [
+            ("1. Định lượng khoảng cách miền & thiết lập mốc Z0 (H1): ", True, False),
+            (
+                "Phân tích toàn diện 84 414 câu hỏi cho thấy sự phân kỳ sâu sắc giữa DocVQA và TextVQA về độ phân giải (3.80 vs 0.78 MP), mật độ chữ (158 vs 10 token OCR), tỷ lệ khung hình và bản chất trích xuất; đồng thời chứng minh phân tách tuyến tính rõ nét trên SmolVLM-500M-Base (RKHS MMD = 0.9186, Proxy A-distance = 1.9924, 99.81%) cùng mức neo Z0 trên NEW_test (0.84% DocVQA ANLS / 24.08% TextVQA Official Acc) cung cấp dư địa đo lường rộng hơn hẳn Qwen2-VL-2B đã chạm trần 0.9458 (không suy diễn độ sạch tiền huấn luyện từ Z0).",
+                False,
+                False,
+            ),
+        ],
+        size_pt=13.0,
+        space_after_pt=4,
+    )
+    p_k2 = _find_paragraph_by_prefix(doc, "2. Chuẩn hóa dữ liệu không tổn hao")
+    _replace_paragraph_runs(
+        p_k2,
+        [
+            ("2. Chuẩn hóa dữ liệu & giao thức phân tách ALT_THREE_SPLITS: ", True, False),
+            (
+                "Hợp nhất 11 bất đồng cấu trúc vào lược đồ 15 cột trên Hugging Face; xử lý 523 bridge documents (13 798 câu hỏi), 81 outlier +3.0 sigma và 85 cặp ảnh gần trùng lặp (pHash + DSU ở ngưỡng d_H <= 3), đạt 0 rò rỉ trong phạm vi các khóa định danh (ucsf_document_id, image_id) và ngưỡng pHash đã kiểm định.",
+                False,
+                False,
+            ),
+        ],
+        size_pt=13.0,
+        space_after_pt=4,
+    )
+    p_k3 = _find_paragraph_by_prefix(doc, "3. Hệ thống thực nghiệm đối chứng")
+    _replace_paragraph_runs(
+        p_k3,
+        [
+            ("3. Kết quả thực nghiệm & kiểm định phân cụm trên NEW_test (H2–H5): ", True, False),
+            (
+                "Hoàn tất đánh giá 14 cấu hình (Z0, B1–B5, Few-Shot 1%–25%) theo chuẩn EvalAI + LOO với kiểm định hoán vị ghép cặp theo cụm (G = 602 / G = 2 537): B4 đạt đỉnh TextVQA 58.96% (TG = +4.28%, p = 0.0002) kèm FR = +11.65%, B5 đảo chiều đạt 71.36% DocVQA ANLS (FR = -3.67%, p = 0.0002), B3 giảm quên (FR = +4.44%) nhưng vướng negative transfer và chênh lệch 0.5x tiếp xúc/miền, đồng thời BÁC BỎ Giả thuyết H4 trên ít mẫu TextVQA 1%–25% (-0.43% đến -2.30%, p = 0.0006 tại 25%).",
+                False,
+                False,
+            ),
+        ],
+        size_pt=13.0,
+        space_after_pt=4,
+    )
+    p_k4 = _find_paragraph_by_prefix(doc, "4. Thư viện mô-đun hóa")
+    _replace_paragraph_runs(
+        p_k4,
+        [
+            ("4. Phân tích lỗi 200/200 hoàn chỉnh, ứng dụng DEMO/ & cấu hình B6/M1: ", True, False),
+            (
+                "Hoàn thành 100% kiểm tra trực quan 200/200 mẫu lỗi B4 (E3 65% DocVQA; E1 38% & E2 28% TextVQA; E4 giảm còn 13% sau EvalAI) kèm bộ công cụ kiểm tra mù đôi cho thành viên; triển khai ứng dụng Gradio/FastAPI DEMO/ với 16 test tự động; đồng thời chuẩn hóa cấu hình và unit-test sẵn sàng chạy GPU cho B6 (Hard Router) và M1 (Soft Router + Anchor replay), cô lập rõ M2–M3 ở dạng nguyên mẫu mã nguồn.",
+                False,
+                False,
+            ),
+        ],
+        size_pt=13.0,
+        space_after_pt=6,
+    )
+
+    p_rec1 = _find_paragraph_by_prefix(doc, "Về kiểm soát dữ liệu và mô hình nền:")
+    _replace_paragraph_runs(
+        p_rec1,
+        [
+            ("Về kiểm soát dữ liệu và chọn mô hình nền: ", True, False),
+            (
+                "Mọi bài toán VQA đa tài liệu cần bắt buộc nhóm nguyên tử theo ucsf_document_id và image_id kết hợp lọc pHash + DSU ở ngưỡng Hamming kiểm soát để tránh rò rỉ đánh giá; đồng thời dùng điểm Zero-Shot Z0 để đo dư địa cải thiện thực nghiệm chứ không suy luận tình trạng sạch hay rò rỉ của tập dữ liệu tiền huấn luyện.",
+                False,
+                False,
+            ),
+        ],
+        size_pt=13.0,
+        space_after_pt=4,
+    )
+
+    p_lim = _find_paragraph_by_prefix(doc, "Thứ nhất, do giới hạn ngân sách GPU")
+    _replace_paragraph_runs(
+        p_lim,
+        [
+            (
+                "Thứ nhất, toàn bộ thực nghiệm chạy trên một hạt giống cố định (seed = 42), nên CI phản ánh độ bất định lấy mẫu ở cấp cụm trên tập kiểm thử chứ chưa đo phương sai tối ưu hóa đa seed; ngoài ra, B3 mới chạy 1 epoch (0.5x lượt tiếp xúc/miền so với B4/B5). Thứ hai, bộ thí nghiệm đối chứng định tuyến cứng vs. mềm (B6 & M1) đang xếp hàng chờ thực thi GPU trên Colab (với 258 CU khả dụng), trong khi các nhánh mở rộng M2, M3, Given-OCR và InfoNCE hiện chỉ dừng ở mức nguyên mẫu mã nguồn đã kiểm thử đơn vị trên CPU và chưa được xác thực trên GPU.",
+                False,
+                False,
+            )
+        ],
+        size_pt=13.0,
+        space_after_pt=6,
+    )
+
+    p_fut1 = _find_paragraph_by_prefix(doc, "1. Huấn luyện GPU và đánh giá chính thức bộ kiến trúc")
+    _replace_paragraph_runs(
+        p_fut1,
+        [
+            ("1. Hoàn tất thực thi GPU cho B6 (Hard Router) và M1 (Soft Router), cùng đối chứng B3 (2 epoch): ", True, False),
+            (
+                "Thực thi Notebook 04_M1_M3_CrossVQA_Proposed.ipynb trên Google Colab (tận dụng 258 CU hiện có) để thu kết quả NEW_test chính thức cho B6, B6_soft, M1 và M1_hard; tùy thuộc hạn mức CU còn lại sau B6/M1 để chạy bổ sung B3 (2 epoch, 2 210 bước) nhằm tách bạch dứt điểm ảnh hưởng ngân sách và xung đột gradient.",
+                False,
+                False,
+            ),
+        ],
+        size_pt=13.0,
+        space_after_pt=4,
+    )
+    p_fut2 = _find_paragraph_by_prefix(doc, "2. Thực hiện đầy đủ chuỗi nghiên cứu loại trừ")
+    _replace_paragraph_runs(
+        p_fut2,
+        [
+            ("2. Mở rộng kiểm chứng các nguyên mẫu M2, M3, Given-OCR và InfoNCE sau khi hoàn thành đồ án: ", True, False),
+            (
+                "Đánh giá có kiểm soát vai trò căn chỉnh phân phối MK-MMD / InfoNCE (M2), biến đổi giả lập phối cảnh 3D theo giáo trình (M3) và đầu vào hỗ trợ OCR không gian (Given-OCR) trên nền kết quả chuẩn hóa của B6 và M1.",
+                False,
+                False,
+            ),
+        ],
+        size_pt=13.0,
+        space_after_pt=4,
+    )
+    p_fut4 = _find_paragraph_by_prefix(doc, "4. Hoàn tất gán nhãn trực quan E1–E7")
+    _replace_paragraph_runs(
+        p_fut4,
+        [
+            ("4. Khai thác kết quả đồng thuận mù đôi lỗi E1–E7 và nâng cấp hậu xử lý: ", True, False),
+            (
+                "Thu thập nhãn đối chứng độc lập từ cả hai thành viên qua Partner Review Kit để tính hệ số Cohen's kappa chính thức, cải thiện chất lượng nhận dạng ký tự nhỏ / bố cục bảng 2D (E1, E3 — chiếm 58% tổng mẫu lỗi B4) và mở rộng dịch vụ DEMO/ lên hạ tầng đám mây đa người dùng.",
+                False,
+                False,
+            ),
+        ],
+        size_pt=13.0,
+        space_after_pt=4,
+    )
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    doc.save(str(output_path))
+
+    # Replace stale Ch 3 benchmark PNGs inside word/media/ from newly regenerated cluster-CI figures
+    fig_test = _PROJECT_ROOT / "EVALUATION/ALT_THREE_SPLITS/figures/test"
+    media_replacements = {
+        "media/image8.png": fig_test / "fig_baseline_grouped_bars.png",
+        "media/image9.png": fig_test / "fig_transfer_vs_forgetting.png",
+        "media/image10.png": fig_test / "fig_few_shot_learning_curve.png",
+        "media/image11.png": fig_test / "fig_training_dynamics.png",
+        "media/image12.png": fig_test / "fig_pareto_tradeoff.png",
+        "media/image13.png": fig_test / "fig_subgroup_breakdown.png",
+        "media/image14.png": fig_test / "fig_error_taxonomy_B4.png",
+    }
+    _postprocess_docx_zip(output_path, media_replacements=media_replacements, remove_wip_header=remove_wip_header)
+    return output_path
+
+
+def validate_thesis_docx(orig_path: Path, new_path: Path, remove_wip_header: bool = False) -> None:
+    with zipfile.ZipFile(orig_path) as z_old, zipfile.ZipFile(new_path) as z_new:
+        old_xml = z_old.read("word/document.xml")
+        new_xml = z_new.read("word/document.xml")
+        old_omath = old_xml.count(b"<m:oMath")
+        new_omath = new_xml.count(b"<m:oMath")
+        settings_xml = z_new.read("word/settings.xml").decode("utf-8")
+
+    assert new_omath >= old_omath, f"oMath count shrank unexpectedly: {new_omath} < {old_omath}"
+    assert "updateFields" in settings_xml, "Missing updateFields in word/settings.xml"
+
+    new_doc = docx.Document(str(new_path))
+    full_text = "\n".join(p.text for p in new_doc.paragraphs)
+    for t in new_doc.tables:
+        NS_W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+        full_text += "\n" + "".join(el.text or "" for el in t._tbl.iter(f"{NS_W}t"))
+
+    forbidden = [
+        "LUẬN ÁN TỐT NGHIỆP",
+        "Tôi xin cam đoan",
+        "nền tảng tinh khiết",
+        "xác nhận có điều kiện",
+        "Chờ kiểm tra trực quan (E1 / E2 / E3 qua Notebook 01)",
+        "144/200 mẫu lỗi của B4",
+        "DANH MỤC THUẬT NGỮ VÀ CHỮ VIẾT TẮT",
+    ]
+    for f_txt in forbidden:
+        assert f_txt not in full_text, f"Forbidden stale phrase still present: {f_txt!r}"
+
+    required = [
+        "ĐỒ ÁN TỐT NGHIỆP ĐẠI HỌC",
+        "BẢNG PHÂN CHIA CÔNG VIỆC",
+        "TÓM TẮT ĐỒ ÁN",
+        "BÁC BỎ Giả thuyết H4",
+        "58.96%",
+        "49 (24.5%)",
+        "Hình 3.9:",
+    ]
+    for r_txt in required:
+        assert r_txt in full_text, f"Required updated phrase missing: {r_txt!r}"
+
+    hdr_txt = " ".join(p.text.strip() for p in new_doc.sections[1].header.paragraphs if p.text.strip())
+    if remove_wip_header:
+        assert "WIP" not in hdr_txt and "NOT FINAL" not in hdr_txt, f"WIP header was not removed: {hdr_txt!r}"
+    else:
+        assert "WIP" in hdr_txt and "NOT FINAL" in hdr_txt, f"Expected WIP header to be preserved, got: {hdr_txt!r}"
+
+
 def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Update CrossVQAReport.docx with live DEMO screenshots and specs.")
-    parser.add_argument("--input", default="20261206 - CrossVQAReport.docx", help="Source report path relative to repo root.")
-    parser.add_argument("--output", default=None, help="Output report path (default: 'YYYYMMDD - HHMM - CrossVQAReport.docx').")
-    parser.add_argument("--screenshots-dir", default="DEMO/assets/screenshots", help="Screenshots directory relative to repo root.")
+    parser = argparse.ArgumentParser(description="Update CrossVQA thesis DOCX report.")
+    parser.add_argument("--mode", choices=["thesis", "demo"], default="thesis", help="Report build mode (default: thesis).")
+    parser.add_argument("--input", default=None, help="Source report path relative to repo root.")
+    parser.add_argument("--output", default=None, help="Output report path relative to repo root.")
+    parser.add_argument("--screenshots-dir", default="DEMO/assets/screenshots", help="Screenshots directory (demo mode).")
+    parser.add_argument("--remove-wip-header", action="store_true", help="Remove 'WIP - NOT FINAL' from Section 1 header for final Dec 17 submission.")
     return parser.parse_args(argv)
 
 
 def main(argv: Optional[Sequence[str]] = None) -> None:
     args = parse_args(argv)
-    in_path = _PROJECT_ROOT / args.input
-    out_name = args.output or datetime.now().strftime("%Y%m%d - %H%M - CrossVQAReport.docx")
-    out_path = Path(out_name) if Path(out_name).is_absolute() else (_PROJECT_ROOT / out_name)
-    ss_dir = _PROJECT_ROOT / args.screenshots_dir
+    if args.mode == "demo":
+        in_rel = args.input or "20261206 - CrossVQAReport.docx"
+        out_rel = args.output or datetime.now().strftime("%Y%m%d - %H%M - CrossVQAReport.docx")
+        in_path = _PROJECT_ROOT / in_rel
+        out_path = Path(out_rel) if Path(out_rel).is_absolute() else (_PROJECT_ROOT / out_rel)
+        ss_dir = _PROJECT_ROOT / args.screenshots_dir
+        written = update_report(in_path, out_path, ss_dir)
+        validate_output_docx(in_path, written, expected_new_images=5)
+        print(f"Updated and validated demo report: {written.relative_to(_PROJECT_ROOT)}")
+        return
 
-    written = update_report(in_path, out_path, ss_dir)
-    validate_output_docx(in_path, written, expected_new_images=5)
-    print(f"Updated and validated report: {written.relative_to(_PROJECT_ROOT)}")
+    in_rel = args.input or "20261208 - 0221 - CrossVQAReport.docx"
+    out_rel = args.output or "CrossVQA_Report.docx"
+    in_path = _PROJECT_ROOT / in_rel
+    out_path = Path(out_rel) if Path(out_rel).is_absolute() else (_PROJECT_ROOT / out_rel)
+    written = build_final_thesis_report(in_path, out_path, remove_wip_header=bool(args.remove_wip_header))
+    validate_thesis_docx(in_path, written, remove_wip_header=bool(args.remove_wip_header))
+    disp_path = written.relative_to(_PROJECT_ROOT) if written.is_relative_to(_PROJECT_ROOT) else written
+    print(f"Built and validated thesis report: {disp_path} (remove_wip_header={args.remove_wip_header})")
 
 
 if __name__ == "__main__":

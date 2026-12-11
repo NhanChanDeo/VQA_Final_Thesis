@@ -13,13 +13,80 @@ from typing import Any, Dict, List, Optional, Tuple
 from .settings import resolve_rel_path
 
 try:
-    from TRAIN.src.metrics import compute_anls, compute_vqa_accuracy
+    from TRAIN.src.metrics import compute_anls, compute_vqa_accuracy, normalize_vqa_answer
 except Exception:
+    _VQA_CONTRACTIONS = {
+        "aint": "ain't", "arent": "aren't", "cant": "can't", "couldve": "could've",
+        "couldnt": "couldn't", "couldn'tve": "couldn't've", "couldnt've": "couldn't've",
+        "didnt": "didn't", "doesnt": "doesn't", "dont": "don't", "hadnt": "hadn't",
+        "hadnt've": "hadn't've", "hadn'tve": "hadn't've", "hasnt": "hasn't", "havent": "haven't",
+        "hed": "he'd", "hed've": "he'd've", "he'dve": "he'd've", "hes": "he's", "howd": "how'd",
+        "howll": "how'll", "hows": "how's", "Id've": "I'd've", "I'dve": "I'd've", "Im": "I'm",
+        "Ive": "I've", "isnt": "isn't", "itd": "it'd", "itd've": "it'd've", "it'dve": "it'd've",
+        "its": "it's", "lets": "let's", "maam": "ma'am", "mightnt": "mightn't",
+        "mightnt've": "mightn't've", "mightn'tve": "mightn't've", "mightve": "might've",
+        "mustnt": "mustn't", "mustve": "must've", "neednt": "needn't", "notve": "not've",
+        "oclock": "o'clock", "oughtnt": "oughtn't", "ow's'at": "'ow's'at", "'ows'at": "'ow's'at",
+        "'ow'sat": "'ow's'at", "shant": "shan't", "shed've": "she'd've", "she'dve": "she'd've",
+        "she's": "she's", "shouldve": "should've", "shouldnt": "shouldn't",
+        "shouldnt've": "shouldn't've", "shouldn'tve": "shouldn't've", "somebody'd": "somebodyd",
+        "somebodyd've": "somebody'd've", "somebody'dve": "somebody'd've", "somebodyll": "somebody'll",
+        "somebodys": "somebody's", "someoned": "someone'd", "someoned've": "someone'd've",
+        "someone'dve": "someone'd've", "someonell": "someone'll", "someones": "someone's",
+        "somethingd": "something'd", "somethingd've": "something'd've", "something'dve": "something'd've",
+        "somethingll": "something'll", "thats": "that's", "thered": "there'd",
+        "thered've": "there'd've", "there'dve": "there'd've", "therere": "there're",
+        "theres": "there's", "theyd": "they'd", "theyd've": "they'd've", "they'dve": "they'd've",
+        "theyll": "they'll", "theyre": "they're", "theyve": "they've", "twas": "'twas",
+        "wasnt": "wasn't", "wed've": "we'd've", "we'dve": "we'd've", "weve": "we've",
+        "werent": "weren't", "whatll": "what'll", "whatre": "what're", "whats": "what's",
+        "whatve": "what've", "whens": "when's", "whered": "where'd", "wheres": "where's",
+        "whereve": "where've", "whod": "who'd", "whod've": "who'd've", "who'dve": "who'd've",
+        "wholl": "who'll", "whos": "who's", "whove": "who've", "whyll": "why'll",
+        "whyre": "why're", "whys": "why's", "wont": "won't", "wouldve": "would've",
+        "wouldnt": "wouldn't", "wouldnt've": "wouldn't've", "wouldn'tve": "wouldn't've",
+        "yall": "y'all", "yall'll": "y'all'll", "y'allll": "y'all'll", "yall'd've": "y'all'd've",
+        "y'alld've": "y'all'd've", "y'all'dve": "y'all'd've", "youd": "you'd",
+        "youd've": "you'd've", "you'dve": "you'd've", "youll": "you'll", "youre": "you're",
+        "youve": "you've",
+    }
+    _VQA_MANUAL_MAP = {
+        "none": "0", "zero": "0", "one": "1", "two": "2", "three": "3",
+        "four": "4", "five": "5", "six": "6", "seven": "7", "eight": "8",
+        "nine": "9", "ten": "10",
+    }
+    _VQA_ARTICLES = {"a", "an", "the"}
+    _VQA_PERIOD_STRIP = re.compile(r"(?!<=\d)(\.)(?!\d)")
+    _VQA_COMMA_STRIP = re.compile(r"(\d)(\,)(\d)")
+    _VQA_PUNCT = [
+        ";", r"/", "[", "]", '"', "{", "}", "(", ")", "=", "+", "\\", "_", "-",
+        ">", "<", "@", "`", ",", "?", "!",
+    ]
 
     def _normalize_answer(s: str) -> str:
         if s is None:
             return ""
         return re.sub(r"\s+", " ", str(s).lower().strip())
+
+    def normalize_vqa_answer(s: str) -> str:
+        if s is None:
+            return ""
+        text = str(s).replace("\n", " ").replace("\t", " ").strip()
+        out = text
+        has_comma_in_num = _VQA_COMMA_STRIP.search(text) is not None
+        for p in _VQA_PUNCT:
+            if (p + " " in text or " " + p in text) or has_comma_in_num:
+                out = out.replace(p, "")
+            else:
+                out = out.replace(p, " ")
+        out = _VQA_PERIOD_STRIP.sub("", out)
+        words = []
+        for w in out.lower().split():
+            w = _VQA_MANUAL_MAP.get(w, w)
+            if w not in _VQA_ARTICLES:
+                w = _VQA_CONTRACTIONS.get(w, w)
+                words.append(w)
+        return " ".join(words)
 
     def _levenshtein(s1: str, s2: str) -> int:
         if len(s1) < len(s2):
@@ -52,12 +119,17 @@ except Exception:
                 max_sim = sim
         return max_sim
 
-    def compute_vqa_accuracy(prediction: str, ground_truths: List[str]) -> float:
-        pred_clean = _normalize_answer(prediction)
+    def compute_vqa_accuracy(prediction: str, ground_truths: List[str], leave_one_out: Optional[bool] = None) -> float:
         if not ground_truths:
             return 0.0
-        matches = sum(1 for gt in ground_truths if pred_clean == _normalize_answer(gt))
-        return min(matches / 3.0, 1.0)
+        pred_clean = normalize_vqa_answer(prediction)
+        gt_clean = [normalize_vqa_answer(gt) for gt in ground_truths]
+        total = len(gt_clean)
+        use_loo = (total >= 4) if leave_one_out is None else bool(leave_one_out)
+        matches = sum(1 for gt in gt_clean if gt == pred_clean)
+        if not use_loo or total < 2:
+            return min(matches / 3.0, 1.0)
+        return sum(min((matches - (1 if gt == pred_clean else 0)) / 3.0, 1.0) for gt in gt_clean) / total
 
 
 def score_prediction(prediction: str, ground_truths: Optional[List[str]]) -> Optional[Dict[str, float]]:

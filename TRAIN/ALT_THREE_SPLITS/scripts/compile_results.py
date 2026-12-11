@@ -26,7 +26,7 @@ import yaml
 
 DEFAULT_ACTIVE_MODELS = ("smolvlm_500m",)
 DEFAULT_EXCLUDE_NAMESPACES = ("ebs64",)
-EXP_ORDER = ["Z0", "B1", "B2", "B3", "B4", "B5", "M1", "M2", "M3"]
+EXP_ORDER = ["Z0", "B1", "B2", "B3", "B4", "B5", "B6", "B6_soft", "M1", "M1_hard", "M2", "M3"]
 EXP_RANK = {exp: idx for idx, exp in enumerate(EXP_ORDER)}
 
 FOLDER_TO_EXP = {
@@ -36,6 +36,9 @@ FOLDER_TO_EXP = {
     "B3_joint": "B3",
     "B4_seq_doc2text": "B4",
     "B5_seq_text2doc": "B5",
+    "B6_ind_dual_soft": "B6_soft",
+    "B6_ind_dual_hard": "B6",
+    "M1_dual_lora_hard": "M1_hard",
     "M1_dual_lora": "M1",
     "M2_dual_lora_align": "M2",
     "M3_curriculum": "M3",
@@ -63,10 +66,10 @@ def find_repo_root(start: Optional[Path] = None) -> Path:
 
 
 def _infer_exp_from_folder(folder_name: str) -> str:
-    for prefix, exp in FOLDER_TO_EXP.items():
+    for prefix, exp in sorted(FOLDER_TO_EXP.items(), key=lambda kv: len(kv[0]), reverse=True):
         if folder_name == prefix or folder_name.startswith(f"{prefix}_"):
             return exp
-    m = re.match(r"^(Z0|B[1-5]|M[1-3])(?:_|$)", folder_name)
+    m = re.match(r"^(Z0|B[1-6]|M[1-3])(?:_|$)", folder_name)
     return m.group(1) if m else folder_name
 
 

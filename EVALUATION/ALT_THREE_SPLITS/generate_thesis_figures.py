@@ -38,23 +38,30 @@ EXP_COLORS = {
     "B3": "#CC79A7",
     "B4": "#009E73",
     "B5": "#D55E00",
-    "M1": "#56B4E9",
+    "B6": "#332288",
+    "B6_soft": "#88CCEE",
+    "M1": "#117733",
+    "M1_hard": "#44AA99",
     "M2": "#8C564B",
     "M3": "#1F77B4",
 }
 
 
+def _primary_half_width(stat: Dict[str, float]) -> float:
+    return float(stat.get("cluster_half_width", stat.get("half_width", 0.0)))
+
+
 def plot_grouped_bars(main_results: List[Dict[str, Any]], out_path: Path, model: str, eval_split: str) -> None:
     labels = [r["label"] for r in main_results]
     doc_m = [100.0 * r["docvqa_anls"]["mean"] for r in main_results]
-    doc_hw = [100.0 * r["docvqa_anls"]["half_width"] for r in main_results]
+    doc_hw = [100.0 * _primary_half_width(r["docvqa_anls"]) for r in main_results]
     tv_m = [100.0 * r["textvqa_vqa_accuracy"]["mean"] for r in main_results]
-    tv_hw = [100.0 * r["textvqa_vqa_accuracy"]["half_width"] for r in main_results]
+    tv_hw = [100.0 * _primary_half_width(r["textvqa_vqa_accuracy"]) for r in main_results]
     hm_m = [100.0 * r["harmonic_mean"] for r in main_results]
 
     x = np.arange(len(labels))
     w = 0.26
-    fig, ax = plt.subplots(figsize=(10.5, 5.2), dpi=300)
+    fig, ax = plt.subplots(figsize=(max(10.5, 1.35 * len(labels)), 5.2), dpi=300)
 
     b1 = ax.bar(x - w, doc_m, width=w, yerr=doc_hw, capsize=3, label="DocVQA ANLS (%)", color="#0072B2")
     b2 = ax.bar(x, tv_m, width=w, yerr=tv_hw, capsize=3, label="TextVQA VQA-Acc (%)", color="#E69F00")
@@ -74,8 +81,8 @@ def plot_grouped_bars(main_results: List[Dict[str, Any]], out_path: Path, model:
             )
 
     ax.set_xticks(x)
-    ax.set_xticklabels(labels, fontsize=10, fontweight="bold")
-    ax.set_ylabel("Score (%) with 95% Bootstrap CI", fontsize=10.5)
+    ax.set_xticklabels(labels, fontsize=9.5, fontweight="bold")
+    ax.set_ylabel("Score (%) with 95% Cluster Bootstrap CI", fontsize=10.5)
     ax.set_ylim(0, 88)
     ax.set_title(f"CrossVQA Performance Comparison ({model}, split={eval_split})", fontsize=12, fontweight="bold")
     ax.grid(axis="y", alpha=0.25)
@@ -104,9 +111,9 @@ def plot_pareto_tradeoff(main_results: List[Dict[str, Any]], out_path: Path, mod
     pts = []
     for r in main_results:
         xv = 100.0 * r["docvqa_anls"]["mean"]
-        xhw = 100.0 * r["docvqa_anls"]["half_width"]
+        xhw = 100.0 * _primary_half_width(r["docvqa_anls"])
         yv = 100.0 * r["textvqa_vqa_accuracy"]["mean"]
-        yhw = 100.0 * r["textvqa_vqa_accuracy"]["half_width"]
+        yhw = 100.0 * _primary_half_width(r["textvqa_vqa_accuracy"])
         col = EXP_COLORS.get(r["exp"], "#333333")
         ax.errorbar(xv, yv, xerr=xhw, yerr=yhw, fmt="o", markersize=8.5, capsize=3, color=col, elinewidth=1.3, label=f"{r['label']} (HM={100*r['harmonic_mean']:.2f}%)")
         ax.annotate(r["label"], (xv, yv), xytext=(6, 5), textcoords="offset points", fontsize=9.5, fontweight="bold", color=col)
@@ -276,7 +283,7 @@ def plot_few_shot_curve(fs_results: List[Dict[str, Any]], out_path: Path, model:
         pts = sorted([r for r in fs_results if r["exp"] == exp], key=lambda d: d["few_shot_pct"])
         xs = [p["few_shot_pct"] for p in pts]
         ys = [100.0 * p["textvqa_vqa_accuracy"]["mean"] for p in pts]
-        yerr = [100.0 * p["textvqa_vqa_accuracy"]["half_width"] for p in pts]
+        yerr = [100.0 * _primary_half_width(p["textvqa_vqa_accuracy"]) for p in pts]
         ax.errorbar(xs, ys, yerr=yerr, marker="o", capsize=3, linewidth=1.8, label=exp, color=EXP_COLORS.get(exp, "#333333"))
 
     ax.set_xscale("log")

@@ -40,7 +40,7 @@ from _eval_common import (  # noqa: E402
 )
 from TRAIN.src.metrics import compute_anls, compute_forgetting_rate, compute_transfer_gain, compute_vqa_accuracy  # noqa: E402
 
-DEFAULT_EXPS = ["Z0", "B1", "B2", "B3", "B4", "B5", "M1", "M2", "M3"]
+DEFAULT_EXPS = ["Z0", "B1", "B2", "B3", "B4", "B5", "B6", "B6_soft", "M1", "M1_hard", "M2", "M3"]
 
 
 def load_jsonl_scores(jsonl_path: Path) -> Tuple[List[str], np.ndarray, np.ndarray]:
@@ -165,21 +165,33 @@ def cluster_bootstrap_ci(
     }
 
 
+def _align_paired_ids_and_scores(
+    ids_a: Sequence[str],
+    vals_a: np.ndarray,
+    ids_b: Sequence[str],
+    vals_b: np.ndarray,
+) -> Tuple[List[str], np.ndarray, np.ndarray]:
+    if len(ids_a) == len(ids_b) and list(ids_a) == list(ids_b):
+        return [str(s) for s in ids_a], np.asarray(vals_a, dtype=np.float64), np.asarray(vals_b, dtype=np.float64)
+    map_b = {str(sid): float(v) for sid, v in zip(ids_b, vals_b)}
+    aligned_ids, aligned_a, aligned_b = [], [], []
+    for sid, va in zip(ids_a, vals_a):
+        s_sid = str(sid)
+        if s_sid in map_b:
+            aligned_ids.append(s_sid)
+            aligned_a.append(float(va))
+            aligned_b.append(map_b[s_sid])
+    return aligned_ids, np.asarray(aligned_a, dtype=np.float64), np.asarray(aligned_b, dtype=np.float64)
+
+
 def _align_paired_scores(
     ids_a: Sequence[str],
     vals_a: np.ndarray,
     ids_b: Sequence[str],
     vals_b: np.ndarray,
 ) -> Tuple[np.ndarray, np.ndarray]:
-    if len(ids_a) == len(ids_b) and list(ids_a) == list(ids_b):
-        return np.asarray(vals_a, dtype=np.float64), np.asarray(vals_b, dtype=np.float64)
-    map_b = {sid: float(v) for sid, v in zip(ids_b, vals_b)}
-    aligned_a, aligned_b = [], []
-    for sid, va in zip(ids_a, vals_a):
-        if sid in map_b:
-            aligned_a.append(float(va))
-            aligned_b.append(map_b[sid])
-    return np.asarray(aligned_a, dtype=np.float64), np.asarray(aligned_b, dtype=np.float64)
+    _, a, b = _align_paired_ids_and_scores(ids_a, vals_a, ids_b, vals_b)
+    return a, b
 
 
 def paired_permutation_test(
@@ -187,8 +199,15 @@ def paired_permutation_test(
     scores_b: np.ndarray,
     n_permutations: int = 2000,
     seed: int = 42,
+    sample_ids: Optional[Sequence[str]] = None,
+    manifest_lookup: Optional[Dict[str, Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
-    """Two-sided paired sign-flip permutation test on aligned sample-level scores (A - B)."""
+    """
+    Two-sided paired sign-flip permutation test on aligned scores (A - B).
+    Uses cluster-level sign flips grouped by `group_key` (ucsf_document_id / image_id)
+    as the primary p-value when `sample_ids` and `manifest_lookup` are available,
+    while also recording the sample-level i.i.d. sign-flip p-value for comparison.
+    """
     a = np.asarray(scores_a, dtype=np.float64)
     b = np.asarray(scores_b, dtype=np.float64)
     if len(a) != len(b) or len(a) == 0:
@@ -201,27 +220,72 @@ def paired_permutation_test(
     wins_b = int(np.sum(diffs < -1e-9))
 
     if np.allclose(diffs, 0.0):
-        return {"delta": 0.0, "p_value": 1.0, "n": int(len(diffs)), "wins_a": wins_a, "ties": ties, "wins_b": wins_b}
+        return {
+            "delta": 0.0,
+            "p_value": 1.0,
+            "sample_p_value": 1.0,
+            "n": int(len(diffs)),
+            "wins_a": wins_a,
+            "ties": ties,
+            "wins_b": wins_b,
+        }
 
     rng = np.random.default_rng(int(seed))
     abs_obs = abs(obs) - 1e-12
-    exceed = 0
+    exceed_sample = 0
     chunk = 500
+    n_total = float(len(diffs))
     for start in range(0, int(n_permutations), chunk):
         cur = min(chunk, int(n_permutations) - start)
-        signs = rng.choice((-1.0, 1.0), size=(cur, len(diffs)))
-        perm_means = (signs * diffs[None, :]).mean(axis=1)
-        exceed += int(np.sum(np.abs(perm_means) >= abs_obs))
+        signs = rng.integers(0, 2, size=(cur, len(diffs)), dtype=np.int8) * 2.0 - 1.0
+        perm_means = (signs @ diffs) / n_total
+        exceed_sample += int(np.sum(np.abs(perm_means) >= abs_obs))
 
-    p_val = float((exceed + 1) / (int(n_permutations) + 1))
-    return {
+    sample_p = float((exceed_sample + 1) / (int(n_permutations) + 1))
+
+    cluster_p: Optional[float] = None
+    n_clusters: Optional[int] = None
+    if sample_ids is not None and manifest_lookup:
+        group_map: Dict[str, int] = {}
+        g_ids: List[int] = []
+        matched = 0
+        for sid in sample_ids:
+            meta = manifest_lookup.get(str(sid))
+            if meta is not None:
+                gk = meta["group_key"]
+                matched += 1
+            else:
+                gk = str(sid)
+            if gk not in group_map:
+                group_map[gk] = len(group_map)
+            g_ids.append(group_map[gk])
+        if matched > 0:
+            n_clusters = len(group_map)
+            g_arr = np.asarray(g_ids, dtype=np.int64)
+            cluster_diff_sums = np.bincount(g_arr, weights=diffs, minlength=n_clusters)
+            cl_rng = np.random.default_rng(int(seed) + 17)
+            exceed_cl = 0
+            for start in range(0, int(n_permutations), chunk):
+                cur = min(chunk, int(n_permutations) - start)
+                cl_signs = cl_rng.integers(0, 2, size=(cur, n_clusters), dtype=np.int8) * 2.0 - 1.0
+                perm_means = (cl_signs @ cluster_diff_sums) / n_total
+                exceed_cl += int(np.sum(np.abs(perm_means) >= abs_obs))
+            cluster_p = float((exceed_cl + 1) / (int(n_permutations) + 1))
+
+    primary_p = cluster_p if cluster_p is not None else sample_p
+    out: Dict[str, Any] = {
         "delta": round(obs, 6),
-        "p_value": round(p_val, 6),
+        "p_value": round(primary_p, 6),
+        "sample_p_value": round(sample_p, 6),
         "n": int(len(diffs)),
         "wins_a": wins_a,
         "ties": ties,
         "wins_b": wins_b,
     }
+    if cluster_p is not None and n_clusters is not None:
+        out["cluster_p_value"] = round(cluster_p, 6)
+        out["n_clusters"] = int(n_clusters)
+    return out
 
 
 def _compute_all_pairs_table(
@@ -229,8 +293,9 @@ def _compute_all_pairs_table(
     domain: str,
     n_permutations: int,
     seed: int,
+    manifest_lookup: Optional[Dict[str, Dict[str, Any]]] = None,
 ) -> List[Dict[str, Any]]:
-    """Computes ordered all-pairs permutation significance tests (delta = B - A)."""
+    """Computes ordered all-pairs cluster-level permutation significance tests (delta = B - A)."""
     id_key = "doc_ids" if domain == "docvqa" else "tv_ids"
     val_key = "doc_anls" if domain == "docvqa" else "tv_vqa"
     pairs: List[Dict[str, Any]] = []
@@ -239,13 +304,20 @@ def _compute_all_pairs_table(
         for j, rec_b in enumerate(rows):
             if i == j:
                 continue
-            a_vals, b_vals = _align_paired_scores(
+            aligned_ids, a_vals, b_vals = _align_paired_ids_and_scores(
                 rec_a["_raw"][id_key], rec_a["_raw"][val_key],
                 rec_b["_raw"][id_key], rec_b["_raw"][val_key],
             )
             if len(a_vals) == 0:
                 continue
-            res = paired_permutation_test(b_vals, a_vals, n_permutations=n_permutations, seed=seed + i * 31 + j)
+            res = paired_permutation_test(
+                b_vals,
+                a_vals,
+                n_permutations=n_permutations,
+                seed=seed + i * 31 + j,
+                sample_ids=aligned_ids,
+                manifest_lookup=manifest_lookup,
+            )
             pairs.append({
                 "domain": domain,
                 "metric": "anls" if domain == "docvqa" else "vqa_accuracy",
@@ -254,10 +326,12 @@ def _compute_all_pairs_table(
                 "label_a": rec_a["label"],
                 "label_b": rec_b["label"],
                 "n_aligned": res["n"],
+                "n_clusters": res.get("n_clusters", res["n"]),
                 "mean_a": round(float(a_vals.mean()), 6),
                 "mean_b": round(float(b_vals.mean()), 6),
                 "delta_b_minus_a": res["delta"],
                 "p_value": res["p_value"],
+                "sample_p_value": res["sample_p_value"],
                 "significant_005": bool(res["p_value"] < 0.05),
                 "wins_b": res["wins_a"],
                 "ties": res["ties"],
@@ -276,19 +350,25 @@ def _write_csv(path: Path, rows: List[Dict[str, Any]]) -> None:
 
 
 def _fmt_pct_ci(stat: Dict[str, float]) -> str:
-    base = f"{100.0 * stat['mean']:.2f} [{100.0 * stat['ci_low']:.2f}, {100.0 * stat['ci_high']:.2f}]"
     if "cluster_ci_low" in stat:
-        base += f" (cl. ±{100.0 * stat['cluster_half_width']:.2f})"
-    return base
+        return (
+            f"{100.0 * stat['mean']:.2f} "
+            f"[{100.0 * stat['cluster_ci_low']:.2f}, {100.0 * stat['cluster_ci_high']:.2f}] "
+            f"(cl. ±{100.0 * stat['cluster_half_width']:.2f})"
+        )
+    return f"{100.0 * stat['mean']:.2f} [{100.0 * stat['ci_low']:.2f}, {100.0 * stat['ci_high']:.2f}]"
 
 
 def _fmt_latex_ci(stat: Dict[str, float]) -> str:
-    return f"{100.0 * stat['mean']:.2f} $\\pm$ {100.0 * stat['half_width']:.2f}"
+    hw = stat.get("cluster_half_width", stat["half_width"])
+    return f"{100.0 * stat['mean']:.2f} $\\pm$ {100.0 * hw:.2f}"
 
 
 def render_markdown_table(rows: List[Dict[str, Any]]) -> str:
+    has_cl = any("cluster_ci_low" in r.get("docvqa_anls", {}) for r in rows)
+    ci_lbl = "95% Cluster CI" if has_cl else "95% CI"
     header = (
-        "| Run | Namespace / Alias | DocVQA ANLS (95% CI) | TextVQA VQA-Acc (95% CI) | Harmonic Mean | "
+        f"| Run | Namespace / Alias | DocVQA ANLS ({ci_lbl}) | TextVQA VQA-Acc ({ci_lbl}) | Harmonic Mean | "
         "TG vs B1 ($p$) | FR vs B2 ($p$) |\n"
         "| :--- | :--- | :---: | :---: | :---: | :---: | :---: |"
     )
@@ -433,21 +513,35 @@ def run_suite(
         if rec is None:
             continue
         if b1_full is not None and exp != "B1":
-            a_tv, b_tv = _align_paired_scores(
+            tv_ids_aligned, a_tv, b_tv = _align_paired_ids_and_scores(
                 rec["_raw"]["tv_ids"], rec["_raw"]["tv_vqa"],
                 b1_full["_raw"]["tv_ids"], b1_full["_raw"]["tv_vqa"],
             )
             if len(a_tv) > 0:
-                perm = paired_permutation_test(a_tv, b_tv, n_permutations=n_permutations, seed=boot_seed)
+                perm = paired_permutation_test(
+                    a_tv,
+                    b_tv,
+                    n_permutations=n_permutations,
+                    seed=boot_seed,
+                    sample_ids=tv_ids_aligned,
+                    manifest_lookup=manifest_lookup,
+                )
                 perm["tg_point"] = round(compute_transfer_gain(rec["textvqa_vqa_accuracy"]["mean"], b1_full["textvqa_vqa_accuracy"]["mean"]), 6)
                 rec["tg_vs_b1"] = perm
         if b2_full is not None and exp != "B2":
-            a_doc, b_doc = _align_paired_scores(
+            doc_ids_aligned, a_doc, b_doc = _align_paired_ids_and_scores(
                 b2_full["_raw"]["doc_ids"], b2_full["_raw"]["doc_anls"],
                 rec["_raw"]["doc_ids"], rec["_raw"]["doc_anls"],
             )
             if len(a_doc) > 0:
-                perm = paired_permutation_test(a_doc, b_doc, n_permutations=n_permutations, seed=boot_seed + 10)
+                perm = paired_permutation_test(
+                    a_doc,
+                    b_doc,
+                    n_permutations=n_permutations,
+                    seed=boot_seed + 10,
+                    sample_ids=doc_ids_aligned,
+                    manifest_lookup=manifest_lookup,
+                )
                 perm["fr_point"] = round(compute_forgetting_rate(b2_full["docvqa_anls"]["mean"], rec["docvqa_anls"]["mean"]), 6)
                 rec["fr_vs_b2"] = perm
         main_rows.append(rec)
@@ -461,31 +555,45 @@ def run_suite(
                 continue
             rec = {k: v for k, v in src_rec.items() if k != "_raw"}
             if b1_pct is not None and exp != "B1":
-                a_tv, b_tv = _align_paired_scores(
+                tv_ids_aligned, a_tv, b_tv = _align_paired_ids_and_scores(
                     src_rec["_raw"]["tv_ids"], src_rec["_raw"]["tv_vqa"],
                     b1_pct["_raw"]["tv_ids"], b1_pct["_raw"]["tv_vqa"],
                 )
                 if len(a_tv) > 0:
-                    perm = paired_permutation_test(a_tv, b_tv, n_permutations=n_permutations, seed=boot_seed + pct)
+                    perm = paired_permutation_test(
+                        a_tv,
+                        b_tv,
+                        n_permutations=n_permutations,
+                        seed=boot_seed + pct,
+                        sample_ids=tv_ids_aligned,
+                        manifest_lookup=manifest_lookup,
+                    )
                     perm["tg_point"] = round(
                         compute_transfer_gain(src_rec["textvqa_vqa_accuracy"]["mean"], b1_pct["textvqa_vqa_accuracy"]["mean"]), 6
                     )
                     rec["tg_vs_b1"] = perm
             if b2_full is not None and exp != "B2" and "fr_vs_b2" not in rec:
-                a_doc, b_doc = _align_paired_scores(
+                doc_ids_aligned, a_doc, b_doc = _align_paired_ids_and_scores(
                     b2_full["_raw"]["doc_ids"], b2_full["_raw"]["doc_anls"],
                     src_rec["_raw"]["doc_ids"], src_rec["_raw"]["doc_anls"],
                 )
                 if len(a_doc) > 0:
-                    perm = paired_permutation_test(a_doc, b_doc, n_permutations=n_permutations, seed=boot_seed + 100 + pct)
+                    perm = paired_permutation_test(
+                        a_doc,
+                        b_doc,
+                        n_permutations=n_permutations,
+                        seed=boot_seed + 100 + pct,
+                        sample_ids=doc_ids_aligned,
+                        manifest_lookup=manifest_lookup,
+                    )
                     perm["fr_point"] = round(
                         compute_forgetting_rate(b2_full["docvqa_anls"]["mean"], src_rec["docvqa_anls"]["mean"]), 6
                     )
                     rec["fr_vs_b2"] = perm
             fs_rows.append(rec)
 
-    all_pairs_doc = _compute_all_pairs_table(main_rows, "docvqa", n_permutations=n_permutations, seed=boot_seed + 200)
-    all_pairs_tv = _compute_all_pairs_table(main_rows, "textvqa", n_permutations=n_permutations, seed=boot_seed + 400)
+    all_pairs_doc = _compute_all_pairs_table(main_rows, "docvqa", n_permutations=n_permutations, seed=boot_seed + 200, manifest_lookup=manifest_lookup)
+    all_pairs_tv = _compute_all_pairs_table(main_rows, "textvqa", n_permutations=n_permutations, seed=boot_seed + 400, manifest_lookup=manifest_lookup)
     if all_pairs_doc:
         _write_csv(out_dir / "pairwise_significance_docvqa.csv", all_pairs_doc)
     if all_pairs_tv:
@@ -504,6 +612,8 @@ def run_suite(
         "n_bootstrap": n_bootstrap,
         "n_permutations": n_permutations,
         "cluster_bootstrap_enabled": bool(manifest_lookup),
+        "cluster_permutation_enabled": bool(manifest_lookup),
+        "textvqa_metric": "EvalAIAnswerProcessor + 10-way Leave-One-Out (Singh et al., 2019)",
         "resolution_log": resolution_log,
         "main_results": _strip_raw(main_rows),
         "few_shot_results": _strip_raw(fs_rows),
@@ -519,6 +629,147 @@ def run_suite(
     return summary
 
 
+def rescore_runs_vqa_accuracy(runs_root: Path, model: str) -> int:
+    """
+    Re-scores all stored `preds_{validation,test}_{docvqa,textvqa}.jsonl` files under `runs_root/model`
+    with official EvalAI + LOO `compute_vqa_accuracy` and updates corresponding metrics JSON / run_card.yaml files.
+    """
+    import yaml
+
+    model_root = runs_root / model
+    if not model_root.exists():
+        return 0
+    updated_dirs = 0
+    for pred_doc_p in sorted(model_root.rglob("preds_*.jsonl")):
+        # Re-score every predictions file individually
+        lines_out = []
+        vqa_scores = []
+        anls_scores = []
+        for raw_line in pred_doc_p.read_text(encoding="utf-8").splitlines():
+            if not raw_line.strip():
+                continue
+            rec = json.loads(raw_line)
+            pred = rec.get("prediction", "")
+            ans = rec.get("answers", [])
+            new_vqa = round(float(compute_vqa_accuracy(pred, ans)), 6)
+            rec["vqa_accuracy"] = new_vqa
+            vqa_scores.append(new_vqa)
+            anls_scores.append(float(rec.get("anls", compute_anls(pred, ans))))
+            lines_out.append(json.dumps(rec, ensure_ascii=False))
+        pred_doc_p.write_text("\n".join(lines_out) + ("\n" if lines_out else ""), encoding="utf-8")
+
+    # Recompute aggregate JSON / YAML metrics for every run directory containing predictions
+    seen_dirs = {p.parent for p in model_root.rglob("preds_*.jsonl")}
+    for rdir in sorted(seen_dirs):
+        touched = False
+        for split_name in ("validation", "test"):
+            dp = rdir / f"preds_{split_name}_docvqa.jsonl"
+            tp = rdir / f"preds_{split_name}_textvqa.jsonl"
+            if not (dp.exists() and tp.exists()):
+                continue
+            _, d_anls, d_vqa = load_jsonl_scores(dp)
+            _, t_anls, t_vqa = load_jsonl_scores(tp)
+            doc_anls_m = round(float(d_anls.mean()), 6)
+            doc_vqa_m = round(float(d_vqa.mean()), 6)
+            tv_anls_m = round(float(t_anls.mean()), 6)
+            tv_vqa_m = round(float(t_vqa.mean()), 6)
+            hm_m = round((2.0 * doc_anls_m * tv_vqa_m) / max(doc_anls_m + tv_vqa_m, 1e-8), 6)
+
+            if split_name == "validation":
+                vp = rdir / "val_metrics.json"
+                if vp.exists():
+                    vdata = json.loads(vp.read_text(encoding="utf-8"))
+                    if isinstance(vdata.get("splits"), dict) and "validation" in vdata["splits"]:
+                        vdata["splits"]["validation"].update({
+                            "docvqa_anls": doc_anls_m,
+                            "docvqa_vqa_accuracy": doc_vqa_m,
+                            "textvqa_anls": tv_anls_m,
+                            "textvqa_vqa_accuracy": tv_vqa_m,
+                            "harmonic_mean": hm_m,
+                        })
+                    else:
+                        old_tv = vdata.get("textvqa_vqa_accuracy")
+                        old_hm = vdata.get("harmonic_mean")
+                        old_sel = vdata.get("selection_score")
+                        vdata["docvqa_anls"] = doc_anls_m
+                        vdata["docvqa_vqa_accuracy"] = doc_vqa_m
+                        vdata["textvqa_anls"] = tv_anls_m
+                        vdata["textvqa_vqa_accuracy"] = tv_vqa_m
+                        vdata["harmonic_mean"] = hm_m
+                        if old_sel is not None:
+                            if old_tv is not None and abs(float(old_sel) - float(old_tv)) < 1e-5:
+                                vdata["selection_score"] = tv_vqa_m
+                            elif old_hm is not None and abs(float(old_sel) - float(old_hm)) < 1e-5:
+                                vdata["selection_score"] = hm_m
+                    vp.write_text(json.dumps(vdata, indent=2), encoding="utf-8")
+                    touched = True
+
+                rc = rdir / "run_card.yaml"
+                if rc.exists():
+                    rc_data = yaml.safe_load(rc.read_text(encoding="utf-8")) or {}
+                    ev = rc_data.get("evaluation_results")
+                    if isinstance(ev, dict):
+                        if isinstance(ev.get("splits"), dict) and "validation" in ev["splits"]:
+                            ev["splits"]["validation"].update({
+                                "docvqa_anls": doc_anls_m,
+                                "docvqa_vqa_accuracy": doc_vqa_m,
+                                "textvqa_anls": tv_anls_m,
+                                "textvqa_vqa_accuracy": tv_vqa_m,
+                                "harmonic_mean": hm_m,
+                            })
+                        elif "textvqa_vqa_accuracy" in ev:
+                            old_tv = ev.get("textvqa_vqa_accuracy")
+                            old_hm = ev.get("harmonic_mean")
+                            old_sel = ev.get("selection_score")
+                            ev["docvqa_anls"] = doc_anls_m
+                            ev["docvqa_vqa_accuracy"] = doc_vqa_m
+                            ev["textvqa_anls"] = tv_anls_m
+                            ev["textvqa_vqa_accuracy"] = tv_vqa_m
+                            ev["harmonic_mean"] = hm_m
+                            if old_sel is not None:
+                                if old_tv is not None and abs(float(old_sel) - float(old_tv)) < 1e-5:
+                                    ev["selection_score"] = tv_vqa_m
+                                elif old_hm is not None and abs(float(old_sel) - float(old_hm)) < 1e-5:
+                                    ev["selection_score"] = hm_m
+                        rc.write_text(yaml.safe_dump(rc_data, sort_keys=False), encoding="utf-8")
+            else:
+                tp_json = rdir / "test_metrics.json"
+                if tp_json.exists():
+                    tdata = json.loads(tp_json.read_text(encoding="utf-8"))
+                    if isinstance(tdata.get("metrics"), dict):
+                        tdata["metrics"].update({
+                            "docvqa_anls": doc_anls_m,
+                            "docvqa_vqa_accuracy": doc_vqa_m,
+                            "textvqa_anls": tv_anls_m,
+                            "textvqa_vqa_accuracy": tv_vqa_m,
+                            "harmonic_mean": hm_m,
+                        })
+                        tp_json.write_text(json.dumps(tdata, indent=2), encoding="utf-8")
+                        touched = True
+                # Also sync Z0 val_metrics.json/run_card.yaml if Z0 has splits.test
+                if rdir.name == "Z0":
+                    for fname, loader, dumper in [
+                        ("val_metrics.json", lambda p: json.loads(p.read_text(encoding="utf-8")), lambda p, d: p.write_text(json.dumps(d, indent=2), encoding="utf-8")),
+                        ("run_card.yaml", lambda p: yaml.safe_load(p.read_text(encoding="utf-8")), lambda p, d: p.write_text(yaml.safe_dump(d, sort_keys=False), encoding="utf-8")),
+                    ]:
+                        zp = rdir / fname
+                        if zp.exists():
+                            zd = loader(zp)
+                            node = zd.get("evaluation_results", zd) if fname == "run_card.yaml" else zd
+                            if isinstance(node, dict) and isinstance(node.get("splits"), dict) and "test" in node["splits"]:
+                                node["splits"]["test"].update({
+                                    "docvqa_anls": doc_anls_m,
+                                    "docvqa_vqa_accuracy": doc_vqa_m,
+                                    "textvqa_anls": tv_anls_m,
+                                    "textvqa_vqa_accuracy": tv_vqa_m,
+                                    "harmonic_mean": hm_m,
+                                })
+                                dumper(zp, zd)
+        if touched:
+            updated_dirs += 1
+    return updated_dirs
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Offline Phase D statistical evaluation suite.")
     parser.add_argument("--runs_root", default="TRAIN/ALT_THREE_SPLITS/runs")
@@ -532,12 +783,17 @@ def main() -> None:
     parser.add_argument("--exps", nargs="+", default=DEFAULT_EXPS)
     parser.add_argument("--few_shot_pcts", nargs="+", type=int, default=[1, 5, 10, 25, 100])
     parser.add_argument("--few_shot_exps", nargs="+", default=["B1", "B4"])
-    parser.add_argument("--n_bootstrap", type=int, default=1000)
-    parser.add_argument("--n_permutations", type=int, default=2000)
+    parser.add_argument("--n_bootstrap", type=int, default=2000)
+    parser.add_argument("--n_permutations", type=int, default=5000)
     parser.add_argument("--boot_seed", type=int, default=42)
     parser.add_argument("--manifest_path", default=str(DEFAULT_MANIFEST_PATH))
+    parser.add_argument("--rescore_vqa", action="store_true", help="Re-score saved predictions JSONL/metrics JSON/run_card.yaml with official EvalAI + LOO VQA accuracy before computing stats.")
     parser.add_argument("--out_dir", default=None, help="Output directory (defaults to EVALUATION/ALT_THREE_SPLITS/results/{eval_split}).")
     args = parser.parse_args()
+
+    if args.rescore_vqa:
+        n_upd = rescore_runs_vqa_accuracy(Path(args.runs_root), args.model)
+        print(f"Re-scored Official EvalAI + LOO VQA Accuracy across {n_upd} run directories under {args.runs_root}/{args.model}.")
 
     out_dir = Path(args.out_dir) if args.out_dir else Path(f"EVALUATION/ALT_THREE_SPLITS/results/{args.eval_split}")
     aliases = parse_exp_aliases(args.exp_alias)

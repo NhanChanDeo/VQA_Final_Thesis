@@ -7,6 +7,9 @@
 /OFFLIMIT/
 DATA_PIPELINE/data/
 DATA_PIPELINE/cache/
+DEMO/.cache/
+EVALUATION/**/error_review_kit/images/
+EVALUATION/**/error_review_kit/contact_sheets/
 __pycache__/
 *.pyc
 *.safetensors
