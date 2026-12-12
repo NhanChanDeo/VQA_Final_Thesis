@@ -7,7 +7,7 @@
   "checkpoint_tag": "best",
   "metrics": {
     "docvqa_anls": 0.713605,
-    "docvqa_vqa_accuracy": 0.437038,
+    "docvqa_vqa_accuracy": 0.25778,
     "textvqa_anls": 0.643252,
     "textvqa_vqa_accuracy": 0.481357,
     "harmonic_mean": 0.574912

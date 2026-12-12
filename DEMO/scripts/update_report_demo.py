@@ -1047,7 +1047,7 @@ def build_final_thesis_report(
         p_h_tomtat,
         [
             (
-                "Đồ án nghiên cứu bài toán chuyển giao tri thức liên miền cho mô hình Thị giác – Ngôn ngữ (VLM) từ ảnh tài liệu quét 2D (DocVQA) sang ảnh cảnh tự nhiên 3D (TextVQA) trên nền tảng gọn nhẹ HuggingFaceTB/SmolVLM-500M-Base (thuần 16-bit, không lượng tử hóa 4-bit). Nhóm chuẩn hóa 84 414 mẫu dữ liệu vào lược đồ 15 cột và thiết lập giao thức ALT_THREE_SPLITS triệt tiêu 0% rò rỉ trong phạm vi khóa tài liệu cha (ucsf_document_id — xử lý 523 bridge documents), khóa ảnh (image_id) và tương đồng thị giác pHash + DSU (d_H <= 3). Đánh giá trên tập kiểm thử độc lập NEW_test (3 671 DocVQA, 3 980 TextVQA) theo thước đo chuẩn EvalAIAnswerProcessor + 10-way Leave-One-Out và kiểm định hoán vị phân cụm (ucsf_document_id G = 602; image_id G = 2 537) khẳng định: (i) tách biệt miền tiềm ẩn rất mạnh (RKHS MMD = 0.9186, Proxy A-distance = 1.9924, 99.81% độ chính xác tuyến tính — H1); (ii) chuyển giao OOD dương từ B2 (39.77% vs Z0 24.08% TextVQA, p = 0.0002 — H2); (iii) tinh chỉnh tuần tự B4 đạt đỉnh 58.96% TextVQA (+4.28% TG, p = 0.0002) nhưng gây quên miền nguồn FR = +11.65% và bất đối xứng ngược chiều ở B5 (71.36% DocVQA — H3); (iv) bác bỏ Giả thuyết H4 về ưu thế đơn miền trong chế độ ít mẫu 1%–25% (-0.43% đến -2.30%, p = 0.0006 tại 25%), dù B4 giữ Harmonic Mean cao nhờ điểm tựa B2; và (v) huấn luyện gộp B3 (1 epoch) giảm quên còn FR = +4.44% nhưng chịu chuyển giao âm (-1.84% TextVQA, p = 0.0030) kèm chênh lệch ngân sách tiếp xúc 50% so với B4/B5 (H5). Nhóm hoàn thành gán nhãn trực quan toàn bộ 200/200 mẫu lỗi B4 (E3 65% DocVQA; E1 38% & E2 28% TextVQA) kèm bộ kiểm tra chéo mù đôi (Cohen's kappa), xây dựng ứng dụng Gradio/FastAPI DEMO/, đồng thời chuẩn bị baseline định tuyến cứng B6 (B2+B1) và kiến trúc đề xuất ưu tiên M1 (Dual-LoRA + Soft Router với 1:4 Document Anchor replay) cho lượt chạy GPU Colab tiếp theo (loại bỏ mở rộng đồng thời M2/M3 về dạng nguyên mẫu mã nguồn).",
+                "Đồ án nghiên cứu bài toán chuyển giao tri thức liên miền cho mô hình Thị giác – Ngôn ngữ (VLM) từ ảnh tài liệu quét 2D (DocVQA) sang ảnh cảnh tự nhiên 3D (TextVQA) trên nền tảng gọn nhẹ HuggingFaceTB/SmolVLM-500M-Base (thuần 16-bit, không lượng tử hóa 4-bit). Nhóm chuẩn hóa 84 414 mẫu dữ liệu vào lược đồ 15 cột và thiết lập giao thức ALT_THREE_SPLITS triệt tiêu 0% rò rỉ trong phạm vi khóa tài liệu cha (ucsf_document_id — xử lý 523 bridge documents), khóa ảnh (image_id) và tương đồng thị giác pHash + DSU (d_H <= 3). Đánh giá hoàn chỉnh 10 cấu hình trên tập kiểm thử độc lập NEW_test (3 671 DocVQA, 3 980 TextVQA) theo thước đo chuẩn EvalAIAnswerProcessor + 10-way Leave-One-Out và kiểm định hoán vị phân cụm (ucsf_document_id G = 602; image_id G = 2 537) khẳng định sáu kết quả chính: (i) tách biệt miền tiềm ẩn rất mạnh (RKHS MMD = 0.9168, Proxy A-distance = 1.9824, 99.56% độ chính xác tuyến tính — H1); (ii) chuyển giao OOD dương từ B2 (39.77% vs Z0 24.08% TextVQA, p = 0.0002 — H2); (iii) tinh chỉnh tuần tự B4 đạt đỉnh 58.96% TextVQA (+4.28% TG, p = 0.0002) nhưng gây quên miền nguồn FR = +11.65% và bất đối xứng ngược chiều ở B5 (71.36% DocVQA — H3); (iv) bác bỏ Giả thuyết H4 về ưu thế đơn miền trong chế độ ít mẫu 1%–25% (-0.43% đến -2.30%, p = 0.0006 tại 25%), dù B4 giữ Harmonic Mean cao nhờ điểm tựa B2; (v) huấn luyện gộp B3 (1 epoch) giảm quên còn FR = +4.44% nhưng chịu chuyển giao âm (-1.84% TextVQA, p = 0.0030) kèm chênh lệch ngân sách tiếp xúc 50% so với B4/B5 (H5); và (vi) kiến trúc đề xuất M1 (Dual-LoRA + Soft Router với 1:4 Document Anchor replay) đạt Harmonic Mean cao nhất toàn bảng 61.05% (bảo toàn 66.50% DocVQA với FR = +1.19% p = 0.0634 không khác biệt B2, đồng thời đạt 56.43% TextVQA với +1.75% TG p = 0.0096), vượt trội cả B6 Hard Router (57.74% HM, p = 0.0002) lẫn biến thể cắt bỏ M1_hard (59.67% HM, p = 0.0002 trên DocVQA). Nhóm đồng thời hoàn thành gán nhãn trực quan toàn bộ 200/200 mẫu lỗi B4 kèm bộ kiểm tra mù đôi, xây dựng ứng dụng Gradio/FastAPI DEMO/ và cô lập nguyên mẫu M2/M3/Given-OCR.",
                 False,
                 False,
             )
@@ -1066,7 +1066,7 @@ def build_final_thesis_report(
         p_abs_lbl,
         [
             (
-                "This thesis investigates cross-domain knowledge transfer for Vision-Language Models (VLMs) from 2D scanned documents (DocVQA) to 3D natural scene text (TextVQA) on compact pure 16-bit HuggingFaceTB/SmolVLM-500M-Base. We unify 84,414 labeled queries into a 15-column schema and establish ALT_THREE_SPLITS, achieving zero leakage within checked operational bounds across ucsf_document_id (resolving 523 bridge documents), image_id, and 64-bit pHash + DSU visual deduplication (d_H <= 3). Standardized held-out NEW_test evaluation (3,671 DocVQA; 3,980 TextVQA) using official EvalAIAnswerProcessor + 10-way Leave-One-Out VQA-Accuracy, cluster block-bootstrap 95% CIs, and cluster paired permutation tests (G = 602 documents; G = 2,537 images) yields five findings: (1) strong latent separation (MMD = 0.9186, Proxy A-distance = 1.9924, 99.81% linear probe — H1); (2) partial OOD transfer in B2 (39.77% vs. Z0 24.08% TextVQA, p = 0.0002 — H2); (3) sequential B4 achieves peak 58.96% TextVQA (+4.28% TG, p = 0.0002) with FR = +11.65% and strong directional asymmetry against B5 (71.36% DocVQA — H3); (4) refutation of Hypothesis H4 on 1%–25% few-shot TextVQA accuracy (-0.43% to -2.30%, p = 0.0006 at 25%), with Harmonic Mean gains driven solely by B2 retention; and (5) joint B3 (1 epoch) reduces forgetting to +4.44% but suffers -1.84% negative transfer on TextVQA (p = 0.0030) alongside a 0.5x per-domain exposure budget confound (H5). We complete full visual inspection of all 200/200 stratified B4 failures with a double-blind partner review kit, deploy a 4-tab Gradio + 7-endpoint FastAPI DEMO/, and configure Independent Dual-LoRA Hard Router (B6) alongside Anchor-Stabilized Soft-Router Dual-LoRA (M1) for GPU execution while scoping M2/M3 and Given-OCR as unverified unit-tested prototypes.",
+                "This thesis investigates cross-domain knowledge transfer for Vision-Language Models (VLMs) from 2D scanned documents (DocVQA) to 3D natural scene text (TextVQA) on compact pure 16-bit HuggingFaceTB/SmolVLM-500M-Base. We unify 84,414 labeled queries into a 15-column schema and establish ALT_THREE_SPLITS, achieving zero leakage within checked operational bounds across ucsf_document_id (resolving 523 bridge documents), image_id, and 64-bit pHash + DSU visual deduplication (d_H <= 3). Standardized held-out NEW_test evaluation across 10 configurations (3,671 DocVQA; 3,980 TextVQA) using official EvalAIAnswerProcessor + 10-way Leave-One-Out VQA-Accuracy, cluster block-bootstrap 95% CIs, and cluster paired permutation tests (G = 602 documents; G = 2,537 images) yields six findings: (1) strong latent separation (MMD = 0.9168, Proxy A-distance = 1.9824, 99.56% linear probe — H1); (2) partial OOD transfer in B2 (39.77% vs. Z0 24.08% TextVQA, p = 0.0002 — H2); (3) sequential B4 achieves peak 58.96% TextVQA (+4.28% TG, p = 0.0002) with FR = +11.65% and strong directional asymmetry against B5 (71.36% DocVQA — H3); (4) refutation of Hypothesis H4 on 1%–25% few-shot TextVQA accuracy (-0.43% to -2.30%, p = 0.0006 at 25%), with Harmonic Mean gains driven solely by B2 retention; (5) joint B3 (1 epoch) reduces forgetting to +4.44% but suffers -1.84% negative transfer on TextVQA (p = 0.0030) alongside a 0.5x per-domain exposure budget confound (H5); and (6) our prioritized M1 (Anchor-Stabilized Dual-LoRA + Soft Router) achieves the highest overall Harmonic Mean of 61.05% (66.50% DocVQA ANLS, non-significant FR = +1.19% p = 0.0634 vs. B2; 56.43% TextVQA Acc, +1.75% TG p = 0.0096 vs. B1), significantly outperforming Independent Dual-LoRA Hard Router B6 (57.74% HM, p = 0.0002 on both domains) and hard-gated M1_hard (59.67% HM, -3.04% DocVQA p = 0.0002). We also complete 200/200 visual error taxonomy with a double-blind partner review kit, deploy the Gradio/FastAPI DEMO/, and scope M2/M3 and Given-OCR as unverified code prototypes.",
                 False,
                 False,
             )
@@ -1103,7 +1103,7 @@ def build_final_thesis_report(
         rows=[
             [
                 "Trần Duy Tùng\n(B22DCKH117)",
-                "Thiết kế lược đồ 15 cột & chuẩn hóa Parquet trên HF Hub; phân tích EDA khoảng cách miền 84 414 mẫu; thuật toán chống rò rỉ ALT_THREE_SPLITS & pHash + DSU; thiết kế kiến trúc TRAIN/src (Dual-LoRA, B6 Hard Router, M1 Soft Router + Anchor replay, nguyên mẫu M2/M3) và thực nghiệm Z0 / B1–B5 trên Colab.",
+                "Thiết kế lược đồ 15 cột & chuẩn hóa Parquet trên HF Hub; phân tích EDA khoảng cách miền 84 414 mẫu; thuật toán chống rò rỉ ALT_THREE_SPLITS & pHash + DSU; thiết kế kiến trúc TRAIN/src (Dual-LoRA, B6 Hard Router, M1 Soft Router + Anchor replay, nguyên mẫu M2/M3) và thực nghiệm GPU Z0, B1–B6 & M1 trên Colab.",
                 "Mở đầu, Chương 1, Chương 2, Mục 3.1 & 3.2, Kết luận; quản lý kho mã nguồn GitHub & cấu hình huấn luyện (TRAIN/, DATA_PIPELINE/).",
                 "50%",
             ],
@@ -1149,7 +1149,7 @@ def build_final_thesis_report(
     p_h_3231 = _find_paragraph_by_prefix(doc, "3.2.3.1 Tổng hợp kiểm định thống kê", start_idx=150)
     _replace_paragraph_preserve_bookmarks(
         p_h_3231,
-        [("3.2.3.1 Kiểm định hoán vị phân cụm, hàng đợi B6/M1 và phạm vi nguyên mẫu M2–M3", False, False)],
+        [("3.2.3.1 Kiểm định hoán vị phân cụm, đối chứng B6/M1 và phạm vi nguyên mẫu M2–M3", False, False)],
         size_pt=13.0,
     )
     for r in p_h_3231.runs:
@@ -1174,7 +1174,7 @@ def build_final_thesis_report(
         ("2.3.2.2 Hàm mục tiêu kết hợp", "2.3.2.2 Hàm mục tiêu định tuyến mềm M1 và nguyên mẫu căn chỉnh liên miền (M2)"),
         ("2.3.2.3 Cầu nối miền giả lập", "2.3.2.3 Nguyên mẫu cầu nối miền giả lập theo giáo trình (M3 — Chưa kiểm chứng GPU)"),
         ("3.2.1 Kiểm chứng điểm neo Zero-Shot", "3.2.1 Kiểm chứng điểm neo Zero-Shot (Z0) và phân tích tách biệt miền tiềm ẩn"),
-        ("3.2.3.1 Tổng hợp kiểm định thống kê", "3.2.3.1 Kiểm định hoán vị phân cụm, hàng đợi B6/M1 và phạm vi nguyên mẫu M2–M3"),
+        ("3.2.3.1 Tổng hợp kiểm định thống kê", "3.2.3.1 Kiểm định hoán vị phân cụm, đối chứng B6/M1 và phạm vi nguyên mẫu M2–M3"),
         ("3.3.1 Phân tích các trường hợp lỗi điển hình", "3.3.1 Phân tích trực quan 200 mẫu lỗi theo khung phân loại 7 lớp (E1–E7)"),
     ]:
         for p in doc.paragraphs[:120]:
@@ -1262,7 +1262,7 @@ def build_final_thesis_report(
     p_b33_toc = _find_paragraph_by_prefix(doc, "Bảng 3.3:", start_idx=lst_start)
     _replace_paragraph_runs(
         p_b33_toc,
-        [("Bảng 3.3:", True, False), (" Tổng hợp kết quả định lượng Z0 và B1–B5 trên tập phát triển NEW_validation (EvalAI + LOO, Cluster 95% CI)", False, False)],
+        [("Bảng 3.3:", True, False), (" Tổng hợp kết quả định lượng Z0, B1–B6 và M1 trên tập phát triển NEW_validation (EvalAI + LOO, Cluster 95% CI)", False, False)],
         size_pt=13.0,
         space_after_pt=2,
     )
@@ -1276,7 +1276,7 @@ def build_final_thesis_report(
     p_b35_toc = _find_paragraph_by_prefix(doc, "Bảng 3.5:", start_idx=lst_start)
     _replace_paragraph_runs(
         p_b35_toc,
-        [("Bảng 3.5:", True, False), (" Thống kê phần cứng, hội tụ loss và chi phí thời gian thực thi của các mô hình cơ sở B1–B5", False, False)],
+        [("Bảng 3.5:", True, False), (" Thống kê phần cứng, hội tụ loss và chi phí thời gian thực thi của các cấu hình (B1–B6, M1)", False, False)],
         size_pt=13.0,
         space_after_pt=2,
     )
@@ -1290,7 +1290,7 @@ def build_final_thesis_report(
     p_b37_toc = _find_paragraph_by_prefix(doc, "Bảng 3.7:", start_idx=lst_start)
     _replace_paragraph_runs(
         p_b37_toc,
-        [("Bảng 3.7:", True, False), (" Ma trận 3 tầng trạng thái nghiên cứu: Kết quả hoàn tất, Hàng đợi GPU (B6/M1) và Nguyên mẫu mã nguồn", False, False)],
+        [("Bảng 3.7:", True, False), (" Ma trận 3 tầng trạng thái nghiên cứu: Kết quả hoàn tất (Z0, B1–B6, M1), Mở rộng có điều kiện và Nguyên mẫu mã nguồn", False, False)],
         size_pt=13.0,
         space_after_pt=2,
     )
@@ -1436,7 +1436,7 @@ def build_final_thesis_report(
         p_method_3,
         [
             (
-                "Kỹ thuật dữ liệu và thiết kế thực nghiệm đối chứng: Chuẩn hóa dữ liệu thành lược đồ 15 cột với lưu trữ không tổn hao trên Hugging Face Hub; triển khai bộ lọc tương đồng thị giác pHash 64-bit + DSU; xây dựng thư viện TRAIN/src/ và thiết kế hệ thống thực nghiệm gồm ba tầng rõ ràng: (i) Nhóm đã hoàn tất đánh giá định lượng trên GPU (Z0, B1–B5, chuỗi học ít mẫu B1/B4 1%–25%, phân tích lỗi 200/200 mẫu và ứng dụng DEMO/), (ii) Nhánh ưu tiên hàng đợi Colab tiếp theo gồm baseline B6 (Independent Dual-LoRA B2+B1 + Hard Router) và kiến trúc đề xuất M1 (Dual-LoRA + Soft Router + 1:4 Document Anchor replay), và (iii) Nhóm nguyên mẫu đã cài đặt & kiểm thử đơn vị nhưng chưa đánh giá GPU gồm M2 (+ Projector Alignment MK-MMD), M3 (+ Curriculum Pseudo-Domain Bridge) và các nhánh Given-OCR / InfoNCE.",
+                "Kỹ thuật dữ liệu và thiết kế thực nghiệm đối chứng: Chuẩn hóa dữ liệu thành lược đồ 15 cột với lưu trữ không tổn hao trên Hugging Face Hub; triển khai bộ lọc tương đồng thị giác pHash 64-bit + DSU; xây dựng thư viện TRAIN/src/ và triển khai hệ thống thực nghiệm gồm ba tầng minh bạch: (i) Nhóm đã hoàn tất đánh giá định lượng trên GPU (Z0, B1–B5, chuỗi học ít mẫu B1/B4 1%–25%, baseline định tuyến cứng B6/B6_soft, kiến trúc ưu tiên M1/M1_hard, phân tích lỗi 200/200 mẫu và ứng dụng DEMO/), (ii) Hạng mục đối chứng điều kiện chưa chạy là B3 (2 epoch), và (iii) Nhóm nguyên mẫu đã cài đặt & kiểm thử đơn vị nhưng chưa đánh giá GPU gồm M2 (+ Projector Alignment MK-MMD), M3 (+ Curriculum Pseudo-Domain Bridge) và Given-OCR / InfoNCE.",
                 False,
                 False,
             )
@@ -1463,7 +1463,7 @@ def build_final_thesis_report(
         p_ch3_sum,
         [
             (
-                "Chương 3 — Thực nghiệm và đánh giá kết quả: Thiết lập môi trường GPU, kiểm toán công bằng ngân sách huấn luyện (đặc biệt B3 1 epoch vs B4/B5 2 epoch), đánh giá Z0 trên SmolVLM-500M-Base, toàn bộ 5 mô hình cơ sở (B1–B5) trên NEW_validation và NEW_test theo chuẩn EvalAI + 10-way LOO kèm Bootstrap & kiểm định hoán vị theo cụm (ucsf_document_id, image_id), bác bỏ Giả thuyết H4 trên ít mẫu TextVQA (1%–25%), hoàn tất gán nhãn trực quan 200/200 mẫu lỗi (E1–E7) kèm bộ kiểm tra mù đôi cho thành viên, và trình bày rõ trạng thái hàng đợi B6/M1 so với nguyên mẫu M2–M3.",
+                "Chương 3 — Thực nghiệm và đánh giá kết quả: Thiết lập môi trường GPU, kiểm toán công bằng ngân sách huấn luyện (đặc biệt B3 1 epoch vs B4/B5 2 epoch), đánh giá Z0 trên SmolVLM-500M-Base, toàn bộ 10 cấu hình thực nghiệm (Z0, B1–B6, B6_soft, M1, M1_hard) trên NEW_validation và NEW_test theo chuẩn EvalAI + 10-way LOO kèm Bootstrap & kiểm định hoán vị theo cụm (ucsf_document_id, image_id), bác bỏ Giả thuyết H4 trên ít mẫu TextVQA (1%–25%), hoàn tất gán nhãn trực quan 200/200 mẫu lỗi (E1–E7) kèm bộ kiểm tra mù đôi cho thành viên, và tách bạch phạm vi nguyên mẫu M2–M3.",
                 False,
                 False,
             )
@@ -1559,7 +1559,7 @@ def build_final_thesis_report(
     t_b11 = _find_table_by_text(doc, "Compact Tiling VLM")
     _set_cell_text(
         t_b11.rows[3].cells[4],
-        "Lựa chọn chính: Điểm khởi đầu Z0 chưa bão hòa dư địa lớn (0.59% Doc / 20.94% Text trên NEW_val), thuần 16-bit không cần 4-bit, chi phí GPU tối ưu.",
+        "Lựa chọn chính: Điểm khởi đầu Z0 chưa bão hòa dư địa lớn (0.68% Doc / 23.70% Text trên NEW_val), thuần 16-bit không cần 4-bit, chi phí GPU tối ưu.",
         bold=False,
         size_pt=12.0,
     )
@@ -1609,12 +1609,12 @@ def build_final_thesis_report(
             ],
             [
                 "HuggingFaceTB/SmolVLM-500M-Base\n(EvalAI + 10-way LOO)",
-                "0.0059",
-                "0.2094",
-                "0.0116",
-                "0.9186",
-                "1.9924",
-                "Chọn làm xương sống chính thức: Dư địa cải thiện Z0 rộng mở, tách biệt miền 99.81% rõ nét, vận hành thuần 16-bit ổn định trên T4/L4.",
+                "0.0068",
+                "0.2370",
+                "0.0132",
+                "0.9168",
+                "1.9824",
+                "Chọn làm xương sống chính thức: Dư địa cải thiện Z0 rộng mở, tách biệt miền 99.56% rõ nét, vận hành thuần 16-bit ổn định trên T4/L4.",
             ],
         ],
         col_widths_inches=[1.5, 0.72, 0.72, 0.65, 0.78, 0.80, 1.33],
@@ -1625,7 +1625,7 @@ def build_final_thesis_report(
         p_231_2,
         [
             (
-                "Như trình bày ở Bảng 2.6, Qwen/Qwen2-VL-2B đã đạt sẵn 0.9458 DocVQA ANLS ngay ở trạng thái Zero-Shot (sử dụng hàm tính VQA ban đầu), để lại biên độ cải thiện quá hẹp cho phân tích chuyển giao. Ngược lại, HuggingFaceTB/SmolVLM-500M-Base (SigLIP ViT 12 lớp 768-d + Pixel Shuffle connector + Llama/SmolLM2 32 lớp 960-d GQA) khởi đầu tại 0.0059 DocVQA ANLS và 0.2094 TextVQA Official Acc (EvalAI + 10-way LOO), mở ra không gian thực nghiệm rộng để quan sát cả chuyển giao dương, quên tri thức và tác động của kiến trúc Dual-LoRA, đồng thời gọn nhẹ (~1.0 GB ở BF16/FP16) giúp loại trừ hoàn toàn nhiễu lượng tử hóa 4-bit. Lưu ý quy trình chạy chuẩn hóa mới nhất của Phase Z0 (TRAIN/ALT_THREE_SPLITS/00_Z0_Domain_Gap_and_ZeroShot.ipynb) được khóa chặt chỉ đánh giá duy nhất mô hình SmolVLM-500M-Base trên đúng tập NEW_validation (*mốc Qwen2-VL-2B ghi nhận theo chuẩn metric cũ tại pha sàng lọc sơ bộ trước chuẩn hóa LOO).",
+                "Như trình bày ở Bảng 2.6, Qwen/Qwen2-VL-2B đã đạt sẵn 0.9458 DocVQA ANLS ngay ở trạng thái Zero-Shot (sử dụng hàm tính VQA ban đầu), để lại biên độ cải thiện quá hẹp cho phân tích chuyển giao. Ngược lại, HuggingFaceTB/SmolVLM-500M-Base (SigLIP ViT 12 lớp 768-d + Pixel Shuffle connector + Llama/SmolLM2 32 lớp 960-d GQA) khởi đầu tại 0.0068 DocVQA ANLS và 0.2370 TextVQA Official Acc (EvalAI + 10-way LOO trên NEW_validation), mở ra không gian thực nghiệm rộng để quan sát cả chuyển giao dương, quên tri thức và tác động của kiến trúc Dual-LoRA, đồng thời gọn nhẹ (~1.0 GB ở BF16/FP16) giúp loại trừ hoàn toàn nhiễu lượng tử hóa 4-bit. Quy trình chạy chuẩn hóa mới nhất của Phase Z0 (TRAIN/ALT_THREE_SPLITS/notebooks/00_Z0_ZeroShot_and_DomainGap.ipynb) được khóa chặt chỉ đánh giá duy nhất mô hình SmolVLM-500M-Base trên đúng tập NEW_validation (*mốc Qwen2-VL-2B ghi nhận theo chuẩn metric cũ tại pha sàng lọc sơ bộ trước chuẩn hóa LOO).",
                 False,
                 False,
             )
@@ -1727,7 +1727,7 @@ def build_final_thesis_report(
         [
             ("Kiến trúc ưu tiên M1 (Anchor-Stabilized Dual-LoRA + Soft Router): ", True, False),
             (
-                "Khắc phục hai bẫy kỹ thuật lớn trước khi đưa lên GPU Colab: (i) Thay vì huấn luyện lại A_doc thiếu ngân sách (1 epoch), M1 kế thừa trực tiếp trọng số tốt nhất B2_source_only/best (2 epoch DocVQA) vào A_doc rồi đóng băng hoàn toàn ở Pha 2, đồng thời khởi tạo ấm A_scene từ A_doc (warm_start_scene_from_doc = true) để truyền thừa tri thức đọc hiểu văn bản; và (ii) Trên thực tế hai miền có độ tách biệt tuyến tính lên tới 99.81% trong không gian đặc trưng đóng băng, nếu dùng Cross-Entropy không làm mịn ở tỷ trọng cao (lambda_gate = 0.1), bộ định tuyến sẽ bão hòa tức thì về [1, 0] / [0, 1] và đẩy M1 suy biến thành Hard Router giống B6. Do đó M1 sử dụng AnchorInterleavedDomainDataset pha trộn 1:4 Doc-Anchor replay (doc_anchor_ratio = 0.25, chỉ cập nhật khi có mẫu scene), kết hợp hệ số phạt nhỏ lambda_gate = 0.05, label smoothing epsilon = 0.08 và trọng số lớp [2.0, 0.5] nhằm duy trì phối trộn mềm có kiểm soát trong suốt Pha 2.",
+                "Khắc phục hai bẫy kỹ thuật lớn trước khi đưa lên GPU Colab: (i) Thay vì huấn luyện lại A_doc thiếu ngân sách (1 epoch), M1 kế thừa trực tiếp trọng số tốt nhất B2_source_only/best (2 epoch DocVQA) vào A_doc rồi đóng băng hoàn toàn ở Pha 2, đồng thời khởi tạo ấm A_scene từ A_doc (warm_start_scene_from_doc = true) để truyền thừa tri thức đọc hiểu văn bản; và (ii) Trên thực tế hai miền có độ tách biệt tuyến tính lên tới 99.56% trong không gian đặc trưng đóng băng, nếu dùng Cross-Entropy không làm mịn ở tỷ trọng cao (lambda_gate = 0.1), bộ định tuyến sẽ bão hòa tức thì về [1, 0] / [0, 1] và đẩy M1 suy biến thành Hard Router giống B6. Do đó M1 sử dụng AnchorInterleavedDomainDataset pha trộn 1:4 Doc-Anchor replay (doc_anchor_ratio = 0.25, chỉ cập nhật khi có mẫu scene), kết hợp hệ số phạt nhỏ lambda_gate = 0.05, label smoothing epsilon = 0.08 và trọng số lớp [2.0, 0.5] nhằm duy trì phối trộn mềm có kiểm soát trong suốt Pha 2.",
                 False,
                 False,
             ),
@@ -1935,7 +1935,7 @@ def build_final_thesis_report(
     )
     _set_cell_text(
         t_b31.rows[7].cells[3],
-        "Đã chuẩn hóa cấu hình crossvqa_M1_M3.yaml và kiểm thử đơn vị cho hàng đợi GPU (B6/M1); M2/M3 & Given-OCR giữ ở mức nguyên mẫu mã nguồn.",
+        "Đã chuẩn hóa crossvqa_M1_M3.yaml, vượt qua kiểm thử đơn vị và thực thi hoàn tất trên Colab L4 (Notebook 04_M1_M3_CrossVQA_Proposed.ipynb); M2/M3 & Given-OCR giữ ở mức nguyên mẫu mã nguồn.",
         bold=False,
         size_pt=12.0,
     )
@@ -1980,9 +1980,9 @@ def build_final_thesis_report(
             ["B3 (Joint — Hiện có)", "1 ep Doc + 1 ep Text", "1 105", "1 105", "0.5x Doc / 0.5x Text", "Bằng B1/B2 về tổng số bước (~1 105), nhưng chỉ bằng 50% số lượt tiếp xúc mỗi miền của B4/B5 -> nhiễu lẫn budget với negative transfer."],
             ["B4 (Seq Doc -> Text)", "2 ep Doc (B2) + 2 ep Text", "1 186 + 1 024", "2 210", "1.0x Doc + 1.0x Text", "Ngân sách hai chặng đầy đủ (2.0x bước tích lũy so với B3)."],
             ["B5 (Rev Text -> Doc)", "2 ep Text (B1) + 2 ep Doc", "1 024 + 1 186", "2 210", "1.0x Text + 1.0x Doc", "Tương đương ngân sách tích lũy với B4 (đối xứng tổng 2 210 bước)."],
-            ["B6 (Hard Router — Hàng đợi)", "B2 + B1 (khóa) + Router 200", "200 (router_only)", "200 (+2 210 kế thừa)", "Router-only", "Chi phí thấp (~1.2 giờ L4); tận dụng trực tiếp B2 & B1 sẵn có."],
-            ["M1 (Soft Router — Hàng đợi)", "2 ep Doc (B2) + 2 ep Text (1:4)", "~1 280 (+B2)", "~2 466", "1.0x Text + 0.25x Doc Anchor", "Kế thừa B2 ở Pha 1, bổ sung 1:4 Doc-Anchor để chống quên ở Pha 2."],
-            ["B3 (2 ep — Dự kiến bổ sung)", "2 ep Doc + 2 ep Text", "~2 210", "~2 210", "1.0x Doc + 1.0x Text", "Chạy bổ sung (~9h A100 / ~19h L4) tùy quota CU còn lại sau khi hoàn tất B6 và M1."],
+            ["B6 (Ind. Dual-LoRA + Hard Router)", "B2 + B1 (khóa) + Router 200 mb", "50 opt (200 mb)", "50 (+2 210 kế thừa)", "Router-only", "Đã hoàn tất trên L4 (0.60 h); cô lập đóng góp thực tế của ghép cứng B2+B1."],
+            ["M1 (Soft Router + Anchor 1:4)", "2 ep Doc (B2) + 2 ep Text (1:4)", "1 280 (+B2)", "2 466", "1.0x Text + 0.25x Doc Anchor", "Đã hoàn tất trên L4 (9.87 h); kế thừa B2 + 1:4 Doc-Anchor chống quên Pha 2."],
+            ["B3 (2 ep — Dự kiến bổ sung)", "2 ep Doc + 2 ep Text", "~2 210", "~2 210", "1.0x Doc + 1.0x Text", "Giữ ở mức đối chứng bổ sung có điều kiện sau khi đã ưu tiên hoàn tất B6 và M1."],
         ],
         col_widths_inches=[1.15, 1.05, 0.90, 0.90, 0.95, 1.45],
     )
@@ -2008,10 +2008,30 @@ def build_final_thesis_report(
         p_321_2,
         [
             (
-                "Kết quả chuẩn hóa theo thước đo EvalAI + LOO và CI phân cụm cho thấy SmolVLM-500M-Base ở trạng thái đóng băng đạt 0.59% [0.36%, 0.87%] (cl. ±0.26%) DocVQA ANLS và 20.94% [19.41%, 22.43%] (cl. ±1.51%) TextVQA Official Acc (HM = 1.16%) trên tập NEW_validation. Trên tập kiểm thử độc lập NEW_test, điểm neo Z0 đạt 0.84% [0.55%, 1.18%] (cl. ±0.32%) DocVQA ANLS, 24.08% [22.65%, 25.40%] (cl. ±1.37%) TextVQA Official Acc và Harmonic Mean = 1.62%. Theo nguyên tắc phương pháp luận nghiêm ngặt, mức điểm khởi đầu thấp này không dùng để kết luận SmolVLM-500M-Base hoàn toàn không chứa dữ liệu VQA trong kho tiền huấn luyện, mà chứng minh mô hình đóng băng chưa được căn chỉnh định dạng trả lời ngắn cho tác vụ tài liệu và còn dư địa cải thiện rất rộng (~67–71% ANLS) để đo lường trung thực hiệu quả tinh chỉnh liên miền.",
+                "Kết quả chuẩn hóa theo thước đo EvalAI + LOO và CI phân cụm cho thấy SmolVLM-500M-Base ở trạng thái đóng băng đạt 0.68% [0.40%, 0.99%] (cl. ±0.30%) DocVQA ANLS và 23.70% [22.18%, 25.31%] (cl. ±1.56%) TextVQA Official Acc (HM = 1.32%) trên tập NEW_validation (lần chạy khóa chặt SmolVLM-500M-Base trên NEW_validation). Trên tập kiểm thử độc lập NEW_test, điểm neo Z0 đạt 0.84% [0.55%, 1.18%] (cl. ±0.32%) DocVQA ANLS, 24.08% [22.65%, 25.40%] (cl. ±1.37%) TextVQA Official Acc và Harmonic Mean = 1.62%. Theo nguyên tắc phương pháp luận nghiêm ngặt, mức điểm khởi đầu thấp này không dùng để kết luận SmolVLM-500M-Base hoàn toàn không chứa dữ liệu VQA trong kho tiền huấn luyện, mà chứng minh mô hình đóng băng chưa được căn chỉnh định dạng trả lời ngắn cho tác vụ tài liệu và còn dư địa cải thiện rất rộng (~66–71% ANLS) để đo lường trung thực hiệu quả tinh chỉnh liên miền.",
                 False,
                 False,
             )
+        ],
+        size_pt=13.0,
+        space_after_pt=6,
+    )
+    p_321_mmd = _find_paragraph_by_prefix(doc, "Khoảng cách phân phối RKHS MK-MMD")
+    _replace_paragraph_runs(
+        p_321_mmd,
+        [("Khoảng cách phân phối RKHS MK-MMD: 0.9168 (giá trị rất lớn trên đặc trưng đã chuẩn hóa L2).", False, False)],
+        size_pt=13.0,
+        space_after_pt=4,
+    )
+    p_321_acc = _find_paragraph_by_prefix(doc, "Độ chính xác bộ phân loại miền tuyến tính")
+    _replace_paragraph_rich(
+        p_321_acc,
+        [
+            ("Độ chính xác bộ phân loại miền tuyến tính (5-fold CV): 99.56% (tỷ lệ lỗi ", False, False),
+            ("OMML", _m_r("ϵ=0.0044", plain=True)),
+            ("), cho khoảng cách Proxy A-distance ", False, False),
+            ("OMML", _m_sub(_m_r("d"), _m_r("A")) + _m_r("=1.9824", plain=True)),
+            (" — tiệm cận cực đại lý thuyết 2.0!", False, False),
         ],
         size_pt=13.0,
         space_after_pt=6,
@@ -2023,7 +2043,7 @@ def build_final_thesis_report(
         p_322_intro,
         [
             (
-                "Nhằm thiết lập hệ quy chiếu đầy đủ cho cả hai hướng chuyển giao, toàn bộ 5 kịch bản cơ sở B1–B5 trên SmolVLM-500M-Base (ebs64_v2, seed = 42, chế độ OCR-Free) đã được huấn luyện và đánh giá lại đồng bộ theo bộ chuẩn hóa chính thức EvalAIAnswerProcessor + 10-way Leave-One-Out (LOO) trên cả NEW_validation (3 141 DocVQA thuộc G = 421 cụm ucsf_document_id; 2 860 TextVQA thuộc G = 1 775 cụm image_id — Bảng 3.3) và tập kiểm thử độc lập giữ kín NEW_test (3 671 DocVQA thuộc G = 602 cụm ucsf_document_id; 3 980 TextVQA thuộc G = 2 537 cụm image_id — Bảng 3.4). Khoảng tin cậy Bootstrap 95% (B = 2 000) và kiểm định hoán vị ghép cặp hai phía (P = 5 000) đều thực thi ở cấp độ cụm (ucsf_document_id cho DocVQA; image_id cho TextVQA) theo công thức (3.1)–(3.2) nhằm loại bỏ thiên lệch giả định độc lập từng câu hỏi:",
+                "Nhằm thiết lập hệ quy chiếu đầy đủ cho cả hai hướng chuyển giao cũng như đánh giá trực tiếp đối chứng định tuyến cứng vs. mềm, toàn bộ 10 cấu hình trên SmolVLM-500M-Base (Z0, B1–B5, B6, B6_soft, M1, M1_hard; ebs64_v2, seed = 42, chế độ OCR-Free) đã được huấn luyện và chấm điểm đồng bộ theo bộ chuẩn hóa chính thức EvalAIAnswerProcessor + 10-way Leave-One-Out (LOO) trên cả NEW_validation (3 141 DocVQA thuộc G = 421 cụm ucsf_document_id; 2 860 TextVQA thuộc G = 1 775 cụm image_id — Bảng 3.3) và tập kiểm thử độc lập giữ kín NEW_test (3 671 DocVQA thuộc G = 602 cụm ucsf_document_id; 3 980 TextVQA thuộc G = 2 537 cụm image_id — Bảng 3.4). Khoảng tin cậy Bootstrap 95% (B = 2 000) và kiểm định hoán vị ghép cặp hai phía (P = 5 000) đều thực thi ở cấp độ cụm (ucsf_document_id cho DocVQA; image_id cho TextVQA) theo công thức (3.1)–(3.2) nhằm loại bỏ thiên lệch giả định độc lập từng câu hỏi:",
                 False,
                 False,
             )
@@ -2093,7 +2113,7 @@ def build_final_thesis_report(
     # Rename old captions Bảng 3.2 -> Bảng 3.3, 3.3 -> 3.4, 3.4 -> 3.5, 3.5 -> 3.6, 3.6 -> 3.8, 3.7 -> 3.9, 3.8 -> 3.10
     _replace_paragraph_runs(
         p_cap_old32,
-        [("Bảng 3.3:", True, False), (" Tổng hợp kết quả định lượng Z0 và B1–B5 trên tập phát triển NEW_validation (EvalAI + LOO, Cluster 95% CI, seed = 42)", False, False)],
+        [("Bảng 3.3:", True, False), (" Tổng hợp kết quả định lượng Z0, B1–B6 và M1 trên tập phát triển NEW_validation (EvalAI + LOO, Cluster 95% CI, seed = 42)", False, False)],
         size_pt=12.5,
         align=WD_ALIGN_PARAGRAPH.CENTER,
         space_after_pt=4,
@@ -2103,14 +2123,18 @@ def build_final_thesis_report(
         t_val,
         headers=["Exp", "Miền huấn luyện", "DocVQA ANLS (95% Cluster CI)", "Doc Acc", "Text ANLS", "TextVQA Official Acc (95% Cluster CI)", "HM", "TG vs B1 (cl. p)", "FR vs B2 (cl. p)"],
         rows=[
-            ["Z0", "Zero-Shot đóng băng", "0.59 [0.36, 0.87] (±0.26)", "0.11", "26.89", "20.94 [19.41, 22.43] (±1.51)", "1.16", "-32.90 (p=0.0002)", "+65.25 (p=0.0002)"],
-            ["B1", "Target-Only (TextVQA)", "44.19 [41.72, 46.43] (±2.36)", "22.62", "70.24", "53.84 [51.92, 55.73] (±1.90)", "48.54", "0.00", "+21.66 (p=0.0002)"],
-            ["B2", "Source-Only (DocVQA)", "65.85 [63.15, 68.53] (±2.69)", "37.95", "54.59", "38.44 [36.75, 40.17] (±1.71)", "48.54", "-15.40 (p=0.0002)", "0.00"],
-            ["B3", "Joint (Doc+Text, 1 ep)", "61.87 [59.09, 64.60] (±2.76)", "34.81", "68.94", "53.09 [51.21, 54.98] (±1.89)", "57.15", "-0.75 (p=0.2689)", "+3.98 (p=0.0002)"],
-            ["B4", "Seq. (Doc -> Text)", "57.26 [54.70, 59.90] (±2.60)", "31.64", "73.87", "58.54 [56.74, 60.31] (±1.79)", "57.89", "+4.70 (p=0.0002)", "+8.59 (p=0.0002)"],
-            ["B5", "Rev. Seq. (Text -> Doc)", "71.10 [68.32, 73.68] (±2.68)", "42.73", "64.65", "47.86 [45.93, 49.67] (±1.87)", "57.21", "-5.98 (p=0.0002)", "-5.25 (p=0.0002)"],
+            ["Z0", "Zero-Shot đóng băng", "0.68 [0.40, 0.99] (±0.30)", "0.16", "30.55", "23.70 [22.18, 25.31] (±1.56)", "1.32", "-30.14 (p=0.0002)", "+65.17 (p=0.0002)"],
+            ["B1", "Target-Only (TextVQA)", "44.19 [41.72, 46.43] (±2.36)", "13.31", "70.24", "53.84 [51.92, 55.73] (±1.90)", "48.54", "0.00", "+21.66 (p=0.0002)"],
+            ["B2", "Source-Only (DocVQA)", "65.85 [63.15, 68.53] (±2.69)", "22.63", "54.59", "38.44 [36.75, 40.17] (±1.71)", "48.54", "-15.40 (p=0.0002)", "0.00"],
+            ["B3", "Joint (Doc+Text, 1 ep)", "61.87 [59.09, 64.60] (±2.76)", "20.60", "68.94", "53.09 [51.21, 54.98] (±1.89)", "57.15", "-0.75 (p=0.2689)", "+3.98 (p=0.0002)"],
+            ["B4", "Seq. (Doc -> Text)", "57.26 [54.70, 59.90] (±2.60)", "18.69", "73.87", "58.54 [56.74, 60.31] (±1.79)", "57.89", "+4.70 (p=0.0002)", "+8.59 (p=0.0002)"],
+            ["B5", "Rev. Seq. (Text -> Doc)", "71.10 [68.32, 73.68] (±2.68)", "25.39", "64.65", "47.86 [45.93, 49.67] (±1.87)", "57.21", "-5.98 (p=0.0002)", "-5.25 (p=0.0002)"],
+            ["B6", "Ind. Dual + Hard Router", "64.00 [61.23, 66.78] (±2.78)", "21.95", "68.38", "52.56 [50.64, 54.35] (±1.85)", "57.72", "-1.28 (p=0.0948)", "+1.85 (p=0.0100)"],
+            ["B6_soft", "Ind. Dual + Soft (ablat.)", "64.33 [61.56, 67.01] (±2.72)", "22.06", "68.32", "52.79 [50.91, 54.55] (±1.82)", "57.99", "-1.06 (p=0.1686)", "+1.52 (p=0.0330)"],
+            ["M1", "Dual + Soft + 1:4 Anchor", "66.43 [63.83, 69.08] (±2.62)", "23.40", "71.35", "55.50 [53.58, 57.35] (±1.88)", "60.48", "+1.66 (p=0.0280)", "-0.59 (p=0.4133)"],
+            ["M1_hard", "M1 suy luận Hard (ablat.)", "64.18 [61.40, 66.92] (±2.76)", "22.04", "71.54", "55.79 [53.93, 57.63] (±1.85)", "59.70", "+1.95 (p=0.0100)", "+1.66 (p=0.0226)"],
         ],
-        col_widths_inches=[0.42, 1.05, 1.05, 0.50, 0.50, 1.05, 0.45, 0.72, 0.72],
+        col_widths_inches=[0.50, 1.02, 1.02, 0.48, 0.48, 1.02, 0.45, 0.72, 0.72],
     )
 
     _replace_paragraph_runs(
@@ -2126,21 +2150,40 @@ def build_final_thesis_report(
         headers=["Exp", "Miền huấn luyện", "DocVQA ANLS (95% Cluster CI)", "Doc Acc", "Text ANLS", "TextVQA Official Acc (95% Cluster CI)", "HM", "TG vs B1 (cl. p)", "FR vs B2 (cl. p)"],
         rows=[
             ["Z0", "Zero-Shot đóng băng", "0.84 [0.55, 1.18] (±0.32)", "0.13", "30.77", "24.08 [22.65, 25.40] (±1.37)", "1.62", "-30.60 (p=0.0002)", "+66.85 (p=0.0002)"],
-            ["B1", "Target-Only (TextVQA)", "43.09 [41.05, 45.23] (±2.09)", "22.51", "70.56", "54.68 [53.17, 56.22] (±1.52)", "48.20", "0.00", "+24.60 (p=0.0002)"],
-            ["B2", "Source-Only (DocVQA)", "67.69 [65.63, 69.84] (±2.11)", "39.55", "55.62", "39.77 [38.23, 41.23] (±1.50)", "50.10", "-14.91 (p=0.0002)", "0.00"],
-            ["B3", "Joint (Doc+Text, 1 ep)", "63.25 [61.25, 65.32] (±2.04)", "36.88", "68.69", "52.84 [51.36, 54.35] (±1.49)", "57.58", "-1.84 (p=0.0030)", "+4.44 (p=0.0002)"],
-            ["B4", "Seq. (Doc -> Text)", "56.04 [54.07, 57.99] (±1.96)", "31.25", "74.17", "58.96 [57.51, 60.45] (±1.47)", "57.46", "+4.28 (p=0.0002)", "+11.65 (p=0.0002)"],
-            ["B5", "Rev. Seq. (Text -> Doc)", "71.36 [69.27, 73.48] (±2.11)", "43.70", "64.33", "48.14 [46.54, 49.69] (±1.57)", "57.49", "-6.55 (p=0.0002)", "-3.67 (p=0.0002)"],
+            ["B1", "Target-Only (TextVQA)", "43.09 [41.05, 45.23] (±2.09)", "13.54", "70.56", "54.68 [53.17, 56.22] (±1.52)", "48.20", "0.00", "+24.60 (p=0.0002)"],
+            ["B2", "Source-Only (DocVQA)", "67.69 [65.63, 69.84] (±2.11)", "23.65", "55.62", "39.77 [38.23, 41.23] (±1.50)", "50.10", "-14.91 (p=0.0002)", "0.00"],
+            ["B3", "Joint (Doc+Text, 1 ep)", "63.25 [61.25, 65.32] (±2.04)", "21.76", "68.69", "52.84 [51.36, 54.35] (±1.49)", "57.58", "-1.84 (p=0.0030)", "+4.44 (p=0.0002)"],
+            ["B4", "Seq. (Doc -> Text)", "56.04 [54.07, 57.99] (±1.96)", "18.87", "74.17", "58.96 [57.51, 60.45] (±1.47)", "57.46", "+4.28 (p=0.0002)", "+11.65 (p=0.0002)"],
+            ["B5", "Rev. Seq. (Text -> Doc)", "71.36 [69.27, 73.48] (±2.11)", "25.78", "64.33", "48.14 [46.54, 49.69] (±1.57)", "57.49", "-6.55 (p=0.0002)", "-3.67 (p=0.0002)"],
+            ["B6", "Ind. Dual + Hard Router", "63.55 [61.41, 65.70] (±2.14)", "21.64", "68.31", "52.90 [51.33, 54.38] (±1.52)", "57.74", "-1.78 (p=0.0070)", "+4.14 (p=0.0002)"],
+            ["B6_soft", "Ind. Dual + Soft (ablat.)", "63.69 [61.60, 65.85] (±2.12)", "21.67", "68.37", "52.86 [51.33, 54.37] (±1.52)", "57.77", "-1.82 (p=0.0048)", "+4.00 (p=0.0002)"],
+            ["M1", "Dual + Soft + 1:4 Anchor", "66.50 [64.45, 68.48] (±2.02)", "23.71", "72.12", "56.43 [54.90, 57.94] (±1.52)", "61.05", "+1.75 (p=0.0096)", "+1.19 (p=0.0634)"],
+            ["M1_hard", "M1 suy luận Hard (ablat.)", "63.47 [61.30, 65.64] (±2.17)", "21.61", "71.84", "56.30 [54.78, 57.81] (±1.51)", "59.67", "+1.62 (p=0.0146)", "+4.22 (p=0.0002)"],
         ],
-        col_widths_inches=[0.42, 1.05, 1.05, 0.50, 0.50, 1.05, 0.45, 0.72, 0.72],
+        col_widths_inches=[0.50, 1.02, 1.02, 0.48, 0.48, 1.02, 0.45, 0.72, 0.72],
     )
 
     _replace_paragraph_runs(
         p_cap_old34,
-        [("Bảng 3.5:", True, False), (" Thống kê phần cứng, hội tụ loss và chi phí thời gian thực thi của các mô hình cơ sở B1–B5", False, False)],
+        [("Bảng 3.5:", True, False), (" Thống kê phần cứng, hội tụ loss và chi phí thời gian thực thi của các cấu hình (B1–B6, M1)", False, False)],
         size_pt=12.5,
         align=WD_ALIGN_PARAGRAPH.CENTER,
         space_after_pt=4,
+    )
+    t_hw = _find_table_by_text(doc, "Đỉnh VRAM (GB)")
+    _populate_table(
+        t_hw,
+        headers=["Thí nghiệm", "GPU Profile", "Epochs / Steps ghi log", "Loss cuối / Cực tiểu", "Đỉnh VRAM (GB)", "Thời lượng (giờ)"],
+        rows=[
+            ["B1 (TextVQA)", "t4_16gb", "2 / 1 024 opt steps", "0.4851 / 0.3656", "7.078", "18.39"],
+            ["B2 (DocVQA)", "t4_16gb", "2 / 1 186 opt steps", "0.5802 / 0.3175", "7.081", "4.08 (chặng nối tiếp)"],
+            ["B3 (Joint)", "t4_16gb", "1 / 1 105 opt steps", "0.6897 / 0.4444", "7.131", "21.85"],
+            ["B4 (Doc -> Text)", "l4_24gb", "2 / 1 024 opt steps", "0.4855 / 0.3134", "13.230", "10.54"],
+            ["B5 (Text -> Doc)", "l4_24gb", "2 / 1 186 opt steps", "0.3261 / 0.2517", "13.264", "13.42"],
+            ["B6 (Hard Router B2+B1)", "l4_24gb", "1 (router) / 50 opt (200 mb)", "0.0463 / 0.0008", "15.639", "0.60"],
+            ["M1 (Soft Router + Anchor)", "l4_24gb", "2 / 1 280 opt (5 120 mb)", "0.5698 / 0.3830", "13.404", "9.87"],
+        ],
+        col_widths_inches=[1.30, 0.85, 1.35, 1.15, 0.90, 0.95],
     )
 
     p_322_sync = _find_paragraph_by_prefix(doc, "Đối chiếu đồng thời hai bảng kết quả")
@@ -2148,7 +2191,7 @@ def build_final_thesis_report(
         p_322_sync,
         [
             (
-                "Đối chiếu đồng thời hai bảng kết quả trên NEW_validation (Bảng 3.3) và tập kiểm thử độc lập NEW_test (Bảng 3.4, Hình 3.2 và Hình 3.3) cho thấy mọi xu hướng và xếp hạng đều tái lập nhất quán với biên độ sai lệch dưới ~1.9 điểm phần trăm, qua đó xác nhận 4 phát hiện thực nghiệm chính thức trên NEW_test:",
+                "Đối chiếu đồng thời hai bảng kết quả trên NEW_validation (Bảng 3.3) và tập kiểm thử độc lập NEW_test (Bảng 3.4, Hình 3.2 và Hình 3.3) cho thấy mọi xu hướng và xếp hạng đều tái lập nhất quán trên toàn bộ 10 cấu hình, qua đó xác nhận 6 phát hiện thực nghiệm chính thức trên NEW_test:",
                 False,
                 False,
             )
@@ -2212,6 +2255,32 @@ def build_final_thesis_report(
         size_pt=13.0,
         space_after_pt=4,
     )
+    p_b6_res = _insert_paragraph_after(
+        p_asym_b5,
+        [
+            ("5. Kết quả đối chứng Independent Dual-LoRA + Hard Router (B6 & B6_soft): ", True, False),
+            (
+                "Ghép trực tiếp hai LoRA độc lập B2 + B1 với đầu định tuyến ngưỡng cứng 200 micro-batches (B6) đạt 63.55% DocVQA ANLS (FR = +4.14%, p = 0.0002), 52.90% TextVQA Official Acc (TG = -1.78%, p = 0.0070) và Harmonic Mean = 57.74%; bỏ ngưỡng cứng sang phối trộn mềm trên cặp B2+B1 (B6_soft) cho kết quả gần tương đương (57.77% HM, p = 0.43–0.77). Điều này chứng minh chỉ dùng bộ định tuyến trên hai LoRA rời rạc không thể khôi phục chuyển giao dương (+4.28%) và chịu sai số phân tuyến ~3–4% so với chuyên gia đơn miền.",
+                False,
+                False,
+            ),
+        ],
+        size_pt=13.0,
+        space_after_pt=4,
+    )
+    _insert_paragraph_after(
+        p_b6_res,
+        [
+            ("6. Kiến trúc ưu tiên M1 (Dual-LoRA + Soft Router + 1:4 Anchor) phá vỡ trần Pareto hai miền: ", True, False),
+            (
+                "Trên NEW_test, M1 đạt Harmonic Mean = 61.05% (cao nhất toàn bảng 10 mô hình, lặp lại 60.48% trên NEW_validation): DocVQA ANLS đạt 66.50% [64.45%, 68.48%] với tỷ lệ quên FR chỉ +1.19% (cluster p = 0.0634 — không còn khác biệt có ý nghĩa thống kê so với chuyên gia B2, đồng thời phục hồi +10.46% so với B4, p = 0.0002); song song, TextVQA Official Acc đạt 56.43% [54.90%, 57.94%] với độ lợi chuyển giao dương có ý nghĩa TG = +1.75% so với B1 (p = 0.0096) và +3.53% so với B6 (p = 0.0002). Khi ép M1 chuyển sang định tuyến cứng tại bước suy luận (M1_hard), DocVQA sụt mạnh -3.04% xuống 63.47% (p = 0.0002) còn HM giảm còn 59.67%, khẳng định vai trò thiết yếu của định tuyến mềm liên tục.",
+                False,
+                False,
+            ),
+        ],
+        size_pt=13.0,
+        space_after_pt=6,
+    )
 
     # 3.2.3.1 Pairwise Table (now Bảng 3.6) + 3-Tier Status Matrix (NEW Bảng 3.7) (Points #1, #2, #6, #8)
     p_3231_1 = _find_paragraph_by_prefix(doc, "Bảng 3.5 tổng hợp chi tiết kết quả kiểm định")
@@ -2219,7 +2288,7 @@ def build_final_thesis_report(
         p_3231_1,
         [
             (
-                "Bảng 3.6 tổng hợp chi tiết kết quả kiểm định hoán vị ghép cặp hai phía ở cấp độ cụm (P = 5 000 hoán vị theo ucsf_document_id G = 602 cho DocVQA và image_id G = 2 537 cho TextVQA, alpha = 0.05) trên toàn bộ tập kiểm thử độc lập NEW_test. Tất cả sáu cặp đối chứng cốt lõi đều đạt ý nghĩa thống kê rất cao (cluster p <= 0.0016).",
+                "Bảng 3.6 tổng hợp chi tiết kết quả kiểm định hoán vị ghép cặp hai phía ở cấp độ cụm (P = 5 000 hoán vị theo ucsf_document_id G = 602 cho DocVQA và image_id G = 2 537 cho TextVQA, alpha = 0.05) trên toàn bộ tập kiểm thử độc lập NEW_test cho cả 6 cặp cơ sở B1–B5 và 4 cặp đối chứng trung tâm B6/M1.",
                 False,
                 False,
             )
@@ -2245,17 +2314,21 @@ def build_final_thesis_report(
             ["B1 -> B3", "H5 (Negative Transfer)", "+20.16% (p=0.0002)", "1 286 / 2 072 / 313", "-1.84% (p=0.0016)", "314 / 3 270 / 396"],
             ["B2 -> B5", "H3 (Reverse Transfer)", "+3.67% (p=0.0002)", "653 / 2 613 / 405", "+8.37% (p=0.0002)", "715 / 2 905 / 360"],
             ["B4 -> B5", "Bất đối xứng 2 chiều", "+15.32% (p=0.0002)", "1 139 / 2 214 / 318", "-10.83% (p=0.0002)", "316 / 2 831 / 833"],
+            ["B2 -> M1", "Chống quên DocVQA (M1)", "-1.19% (p=0.0682 n.s.)", "505 / 2 637 / 529", "+16.66% (p=0.0002)", "1 011 / 2 708 / 261"],
+            ["B1 -> M1", "Transfer Gain TextVQA (M1)", "+23.41% (p=0.0002)", "1 394 / 2 017 / 260", "+1.75% (p=0.0086)", "485 / 3 091 / 404"],
+            ["B6 -> M1", "M1 Soft vs. B6 Hard Ind.", "+2.95% (p=0.0002)", "459 / 2 961 / 251", "+3.53% (p=0.0002)", "425 / 3 281 / 274"],
+            ["M1_hard -> M1", "Ablation Soft vs. Hard (M1)", "+3.04% (p=0.0002)", "463 / 2 956 / 252", "+0.13% (p=0.5271 n.s.)", "36 / 3 901 / 43"],
         ],
-        col_widths_inches=[0.95, 1.25, 1.10, 0.95, 1.15, 0.95],
+        col_widths_inches=[0.95, 1.25, 1.15, 0.90, 1.20, 0.90],
     )
 
     p_scope_m13 = _find_paragraph_by_prefix(doc, "Phạm vi triển khai của nhóm kiến trúc đề xuất M1–M3")
     _replace_paragraph_runs(
         p_scope_m13,
         [
-            ("Phân tách rạch ròi kết quả thực nghiệm hoàn tất, hàng đợi GPU ưu tiên (B6 & M1) và nguyên mẫu mã nguồn: ", True, False),
+            ("Phân tách rạch ròi kết quả thực nghiệm hoàn tất (gồm B6 & M1), đối chứng có điều kiện và nguyên mẫu mã nguồn: ", True, False),
             (
-                "Nhằm minh bạch tuyệt đối tiến độ nghiên cứu theo góp ý phản biện (tránh dàn trải M2/M3 khi chưa có kết quả GPU), Bảng 3.7 tổng hợp ba tầng trạng thái hiện tại của toàn bộ các thành phần kỹ thuật. Cụ thể: (i) Nhóm baseline Z0, B1–B5, chuỗi học ít mẫu B1/B4, phân tích lỗi 200/200 và ứng dụng DEMO/ đã hoàn tất toàn diện; (ii) Cặp thí nghiệm ưu tiên B6 (Independent Dual-LoRA B2+B1 + Hard Router) và M1 (Anchor-Stabilized Dual-LoRA + Soft Router) cùng hai phép cắt bỏ định tuyến (B6_soft, M1_hard) đã được sửa lỗi cấu hình sập định tuyến, kiểm thử 29/29 smoke test trên CPU và sẵn sàng trong Notebook 04_M1_M3_CrossVQA_Proposed.ipynb cho phiên chạy GPU Colab (~258 CU khả dụng). Phân tích cận trên toán học từ hai adapter đơn miền B2 (67.69% Doc) và B1 (54.68% Text) cho thấy ngay cả một Oracle Hard Router lý tưởng cũng chỉ đạt Harmonic Mean 60.49% với TG = 0.00%, chứng minh sự cần thiết về mặt lý thuyết của M1 Soft Router nhằm hợp nhất giữ nguyên DocVQA như B2 đồng thời kế thừa chuyển giao dương (+4.28% TG) như B4; (iii) Các nhánh M2, M3, Given-OCR và InfoNCE được giữ ở mức nguyên mẫu mã nguồn đã kiểm thử đơn vị (unverified on full GPU).",
+                "Nhằm minh bạch tuyệt đối phạm vi đóng góp theo góp ý phản biện (tránh dàn trải M2/M3 chưa kiểm chứng GPU), Bảng 3.7 phân loại ba tầng trạng thái cuối cùng của toàn bộ các thành phần trong đồ án: (i) Tầng 1 gồm toàn bộ chuỗi thực nghiệm đã hoàn tất huấn luyện và kiểm định phân cụm trên NEW_test (Z0, B1–B5, Few-Shot 1%–25%, cặp đối chứng B6/B6_soft & kiến trúc đề xuất M1/M1_hard, phân tích lỗi 200/200 và DEMO/); (ii) Tầng 2 ghi nhận phép thử B3 (2 epoch) ở mức đối chứng có điều kiện giữ lại sau khi ưu tiên dứt điểm B6 và M1; và (iii) Tầng 3 giữ rạch ròi các nhánh M2, M3, Given-OCR và InfoNCE ở mức nguyên mẫu mã nguồn đã kiểm thử đơn vị (unverified on full GPU).",
                 False,
                 False,
             ),
@@ -2265,7 +2338,7 @@ def build_final_thesis_report(
     )
     p_cap_37_new = _insert_paragraph_after(
         p_scope_m13,
-        [("Bảng 3.7:", True, False), (" Ma trận 3 tầng trạng thái nghiên cứu: Kết quả hoàn tất, Hàng đợi GPU (B6/M1) và Nguyên mẫu mã nguồn", False, False)],
+        [("Bảng 3.7:", True, False), (" Ma trận 3 tầng trạng thái nghiên cứu: Kết quả hoàn tất (Z0, B1–B6, M1), Mở rộng có điều kiện và Nguyên mẫu mã nguồn", False, False)],
         size_pt=12.5,
         align=WD_ALIGN_PARAGRAPH.CENTER,
         space_before_pt=4,
@@ -2278,21 +2351,21 @@ def build_final_thesis_report(
         rows=[
             [
                 "Tầng 1: Kết quả thực nghiệm hoàn tất (Đã đánh giá NEW_test)",
-                "Z0 (SmolVLM), B1–B5, Few-Shot B1/B4 (1%–25%), Phân tích lỗi 200/200 B4, DEMO/",
-                "Đã huấn luyện & đánh giá đầy đủ trên Colab + HF Hub; kiểm thử thống kê phân cụm (G=602 / G=2 537); rà soát trực quan 200/200 mẫu.",
-                "Kết quả định lượng & định tính chính thức (Bảng 3.3–3.10, Hình 3.1–3.9, Chương 4).",
+                "Z0 (SmolVLM), B1–B5, B6, B6_soft, M1, M1_hard, Few-Shot B1/B4 (1%–25%), Phân tích lỗi 200/200 B4, DEMO/",
+                "Đã huấn luyện & đánh giá đầy đủ trên Colab (L4/T4) + HF Hub (144 files); kiểm thử thống kê phân cụm (G=602 / G=2 537); rà soát trực quan 200/200 mẫu.",
+                "Kết quả định lượng & định tính chính thức (M1 đạt đỉnh 61.05% HM vs B6 57.74%, Bảng 3.3–3.10, Hình 3.1–3.9, Chương 4).",
             ],
             [
-                "Tầng 2: Hàng đợi GPU ưu tiên (Đã chuẩn bị cấu hình & smoke-test)",
-                "B6 (Hard Router B2+B1), M1 (Soft Router + 1:4 Anchor), biến thể suy luận B6_soft & M1_hard",
-                "Đã cài đặt & pass 29/29 test CPU; sẵn sàng trên Colab Notebook 04_ (Oracle Hard-Router B2+B1 trên lý thuyết: 67.69% Doc / 54.68% Text / 60.49% HM / 0% TG — chờ chạy router thực).",
-                "Kiểm chứng trực tiếp lợi ích Soft Router vs. Hard Router với hạn mức 258 CU khả dụng (không suy diễn kết quả GPU chưa chạy).",
+                "Tầng 2: Đối chứng bổ sung có điều kiện (Chưa chạy GPU)",
+                "B3 (2-epoch Joint Training, ~2 210 bước)",
+                "Chủ động trì hoãn sau khi dồn hạn mức CU để hoàn tất dứt điểm B6 và M1; tác động ngân sách 0.5x của B3 (1 ep) được kiểm toán minh bạch tại Bảng 3.2.",
+                "Hướng kiểm tra cân bằng ngân sách tiếp nối ngoài phạm vi chạy GPU hiện tại.",
             ],
             [
                 "Tầng 3: Nguyên mẫu mã nguồn (Chưa kiểm chứng GPU quy mô lớn)",
-                "M2 (MK-MMD / InfoNCE + Alignment Rank 64), M3 (Curriculum 3D), Given-OCR (--include_ocr), B3 (2 ep)",
-                "Đã cài đặt trong TRAIN/src/ & pass kiểm thử đơn vị CPU; chủ động dừng mở rộng đồng thời M2/M3 theo phản biện hướng dẫn.",
-                "Đóng góp kỹ thuật ở mức nguyên mẫu tái lập; B3 (2 ep) thực thi có điều kiện sau B6/M1.",
+                "M2 (MK-MMD / InfoNCE + Alignment Rank 64), M3 (Curriculum 3D), Given-OCR (--include_ocr)",
+                "Đã cài đặt trong TRAIN/src/ & pass 29/29 kiểm thử đơn vị CPU; dừng mở rộng đồng thời M2/M3 theo phản biện hướng dẫn.",
+                "Đóng góp kỹ thuật ở mức nguyên mẫu tái lập; không khẳng định kết quả GPU cho M2/M3.",
             ],
         ],
         col_widths_inches=[1.40, 1.50, 2.00, 1.50],
@@ -2369,7 +2442,7 @@ def build_final_thesis_report(
         [
             ("Phân tích biên Pareto hai miền: ", True, False),
             (
-                "Trên mặt phẳng (DocVQA ANLS, TextVQA Official Acc), các cấu hình đa miền hình thành mặt trận Pareto vượt trội hẳn so với B1 (HM = 48.20%) và B2 (HM = 50.10%). Cụ thể, B3 (63.25% / 52.84%, HM = 57.58%), B5 (71.36% / 48.14%, HM = 57.49%) và B4 (56.04% / 58.96%, HM = 57.46%) hội tụ sát cùng một dải Harmonic Mean (~57.5%) nhưng đại diện cho ba cực đánh đổi khác nhau: B4 tối ưu TextVQA, B5 tối ưu DocVQA, còn B3 cân bằng giữa hai miền nhưng chịu nhược điểm tiếp xúc/miền 0.5x.",
+                "Trên mặt phẳng (DocVQA ANLS, TextVQA Official Acc), nhóm baseline đơn LoRA đa miền gồm B3 (63.25% / 52.84%, HM = 57.58%), B5 (71.36% / 48.14%, HM = 57.49%) và B4 (56.04% / 58.96%, HM = 57.46%) hội tụ cùng một ngưỡng Harmonic Mean (~57.5%), còn bộ ghép cứng độc lập B6 cũng chỉ đạt 57.74% HM (63.55% / 52.90%). Kiến trúc đề xuất M1 (66.50% / 56.43%, HM = 61.05%) phá vỡ hoàn toàn giới hạn đánh đổi này, đẩy biên Pareto dịch chuyển lên góc trên bên phải rõ rệt (+3.31% đến +3.59% HM so với B3–B6).",
                 False,
                 False,
             ),
@@ -2400,24 +2473,26 @@ def build_final_thesis_report(
         space_after_pt=4,
     )
     t_slice = _find_table_by_text(doc, "sparse_1_15")
-    _populate_table(
-        t_slice,
-        headers=["Tập / Nhóm phân tích", "Phân nhóm (Slice)", "N", "B1", "B2", "B3", "B4", "B5"],
+    t_slice._tbl.getparent().remove(t_slice._tbl)
+    _insert_table_after(
+        doc,
+        p_cap_old37,
+        headers=["Tập / Nhóm phân tích", "Slice", "N", "B1", "B2", "B3", "B4", "B5", "B6", "M1"],
         rows=[
-            ["DocVQA — Mật độ OCR", "sparse_1_15", "27", "62.79", "64.72", "60.32", "65.52", "67.43"],
-            ["DocVQA — Mật độ OCR", "medium_16_100", "1 087", "48.15", "71.98", "67.36", "60.64", "77.08"],
-            ["DocVQA — Mật độ OCR", "dense_gt100", "2 557", "40.73", "65.89", "61.53", "53.98", "68.97"],
-            ["DocVQA — Loại đáp án", "numeric", "870", "39.97", "64.43", "59.96", "54.37", "67.90"],
-            ["DocVQA — Loại đáp án", "long_3plus_words", "1 348", "44.28", "69.90", "65.72", "57.30", "73.45"],
-            ["TextVQA — Mật độ OCR", "sparse_1_15", "2 814", "56.04", "39.58", "54.07", "59.72", "48.63"],
-            ["TextVQA — Mật độ OCR", "medium_16_100", "1 088", "51.42", "40.52", "50.11", "57.40", "46.96"],
-            ["TextVQA — Dạng câu hỏi", "where", "67", "44.78", "31.49", "43.28", "54.33", "40.45"],
-            ["TextVQA — Dạng câu hỏi", "how_many_much", "118", "51.10", "27.80", "43.98", "58.90", "41.36"],
-            ["TextVQA — Loại đáp án", "numeric", "609", "63.51", "49.54", "62.23", "67.93", "58.74"],
-            ["TextVQA — Đồng thuận nhãn", "high_8_10", "2 208", "63.97", "48.08", "61.87", "68.79", "57.22"],
-            ["TextVQA — Đồng thuận nhãn", "low_le_4", "573", "32.57", "22.58", "30.86", "35.27", "26.75"],
+            ["DocVQA — Mật độ OCR", "sparse_1_15", "27", "62.79", "64.72", "60.32", "65.52", "67.43", "65.80", "74.07"],
+            ["DocVQA — Mật độ OCR", "medium_16_100", "1 087", "48.15", "71.98", "67.36", "60.64", "77.08", "70.71", "72.30"],
+            ["DocVQA — Mật độ OCR", "dense_gt100", "2 557", "40.73", "65.89", "61.53", "53.98", "68.97", "60.48", "63.96"],
+            ["DocVQA — Loại đáp án", "numeric", "870", "39.97", "64.43", "59.96", "54.37", "67.90", "60.23", "64.46"],
+            ["DocVQA — Loại đáp án", "long_3plus_words", "1 348", "44.28", "69.90", "65.72", "57.30", "73.45", "64.58", "67.21"],
+            ["TextVQA — Mật độ OCR", "sparse_1_15", "2 814", "56.04", "39.58", "54.07", "59.72", "48.63", "53.62", "57.15"],
+            ["TextVQA — Mật độ OCR", "medium_16_100", "1 088", "51.42", "40.52", "50.11", "57.40", "46.96", "51.82", "55.52"],
+            ["TextVQA — Dạng câu hỏi", "where", "67", "44.78", "31.49", "43.28", "54.33", "40.45", "48.81", "51.49"],
+            ["TextVQA — Dạng câu hỏi", "how_many_much", "118", "51.10", "27.80", "43.98", "58.90", "41.36", "47.03", "51.02"],
+            ["TextVQA — Loại đáp án", "numeric", "609", "63.51", "49.54", "62.23", "67.93", "58.74", "56.62", "62.23"],
+            ["TextVQA — Đồng thuận nhãn", "high_8_10", "2 208", "63.97", "48.08", "61.87", "68.79", "57.22", "62.14", "65.41"],
+            ["TextVQA — Đồng thuận nhãn", "low_le_4", "573", "32.57", "22.58", "30.86", "35.27", "26.75", "31.75", "35.24"],
         ],
-        col_widths_inches=[1.45, 1.15, 0.55, 0.65, 0.65, 0.65, 0.65, 0.65],
+        col_widths_inches=[1.30, 1.00, 0.45, 0.52, 0.52, 0.52, 0.52, 0.52, 0.52, 0.53],
     )
 
     p_slice_note = _find_paragraph_by_prefix(doc, "Phát hiện chính từ Slice Diagnostics")
@@ -2426,7 +2501,7 @@ def build_final_thesis_report(
         [
             ("Phát hiện chính từ Slice Diagnostics (Bảng 3.9): ", True, False),
             (
-                "Trên TextVQA (theo thước đo EvalAI + LOO), lợi thế chuyển giao của B4 so với B1 tập trung mạnh nhất ở nhóm ảnh cảnh mật độ chữ trung bình medium_16_100 (57.40% vs 51.42%, +5.98%), câu hỏi định vị không gian where (54.33% vs 44.78%, +9.55%), định lượng how_many_much (58.90% vs 51.10%, +7.80%) và câu trả lời số numeric (67.93% vs 63.51%, +4.42%). Ngược lại, sự suy giảm DocVQA của B4 (-11.65% so với B2) tập trung tại các trang dày đặc dense_gt100 (-11.91%) và medium_16_100 (-11.34%), trong khi nhóm trang thưa chữ sparse_1_15 (N = 27) ghi nhận chuyển giao dương nhẹ (+0.80%).",
+                "Trên TextVQA (theo thước đo EvalAI + LOO), lợi thế chuyển giao của B4 so với B1 tập trung mạnh ở nhóm ảnh cảnh mật độ chữ trung bình medium_16_100 (+5.98%), where (+9.55%), how_many_much (+7.80%) và numeric (+4.42%), nhưng đánh đổi quên nặng tại dense_gt100 DocVQA (-11.91%). Trong khi đó, M1 Soft Router khắc phục trực tiếp nút thắt ở vùng giao thoa: đạt 74.07% tại sparse_1_15 DocVQA (vượt xa M1_hard 65.80%, +8.27%), đạt 72.30% tại medium_16_100 DocVQA (nhỉnh hơn cả B2 71.98%), giữ 63.96% tại dense_gt100, đồng thời tăng +4.10% trên cảnh nhiều chữ medium_16_100 TextVQA (55.52% vs B1 51.42%).",
                 False,
                 False,
             ),
@@ -2510,7 +2585,7 @@ def build_final_thesis_report(
     p_34_h1 = _find_paragraph_by_prefix(doc, "H1 (Phân tách miền tiềm ẩn):")
     _replace_paragraph_runs(
         p_34_h1,
-        [("H1 (Phân tách miền tiềm ẩn): ", True, False), ("Xác nhận hoàn toàn (RKHS MMD = 0.9186, Proxy A-distance = 1.9924, 99.81%) cùng mức neo Z0 trên NEW_test là 0.84% DocVQA ANLS và 24.08% TextVQA Official Acc (dư địa lớn để đo chuyển giao, không suy diễn độ sạch tiền huấn luyện từ Z0).", False, False)],
+        [("H1 (Phân tách miền tiềm ẩn): ", True, False), ("Xác nhận hoàn toàn (RKHS MMD = 0.9168, Proxy A-distance = 1.9824, 99.56%) cùng mức neo Z0 trên NEW_test là 0.84% DocVQA ANLS và 24.08% TextVQA Official Acc (dư địa lớn để đo chuyển giao, không suy diễn độ sạch tiền huấn luyện từ Z0).", False, False)],
         size_pt=13.0,
         space_after_pt=4,
     )
@@ -2538,7 +2613,7 @@ def build_final_thesis_report(
     p_34_h5 = _find_paragraph_by_prefix(doc, "H5 (Huấn luyện gộp B3")
     _replace_paragraph_runs(
         p_34_h5,
-        [("H5 (Huấn luyện gộp B3 & Negative Transfer): ", True, False), ("Phù hợp xu hướng (B3 giảm quên xuống FR = +4.44% < +11.65% nhưng suy giảm -1.84% TextVQA p = 0.0030 và -4.44% DocVQA p = 0.0002), kèm ghi nhận B3 1 epoch chỉ bằng 0.5x lượt tiếp xúc/miền so với B4/B5, là động lực trực tiếp để chạy cặp B6 (Hard Router) và M1 (Soft Router).", False, False)],
+        [("H5 (Huấn luyện gộp B3 & Đột phá của Dual-LoRA Soft Router M1): ", True, False), ("B3 (1 epoch) giảm quên xuống FR = +4.44% nhưng chịu suy giảm -1.84% TextVQA (p = 0.0030) và -4.44% DocVQA (p = 0.0002) cùng chênh lệch 0.5x tiếp xúc/miền. Giải quyết dứt điểm nút thắt này, kiến trúc đề xuất M1 (Soft Router + 1:4 Anchor) đạt đỉnh Harmonic Mean = 61.05% (66.50% DocVQA với FR = +1.19% p = 0.0634 không khác biệt B2; 56.43% TextVQA với TG = +1.75% p = 0.0096), vượt trội có ý nghĩa so với B6 Hard Router (57.74% HM, p = 0.0002) và M1_hard (59.67% HM).", False, False)],
         size_pt=13.0,
         space_after_pt=6,
     )
@@ -2551,7 +2626,7 @@ def build_final_thesis_report(
         p_41_intro,
         [
             (
-                "Nhằm trực quan hóa năng lực đọc hiểu văn bản liên miền và minh họa trực tiếp hiện tượng chuyển giao – quên tri thức giữa các cấu hình thực nghiệm đã hoàn tất ở Chương 3, hệ thống ứng dụng CrossVQA Demo (thư mục DEMO/) đã được xây dựng hoàn chỉnh theo hai pha: Pha 1 (Gradio 6 trên lõi dùng chung DEMO/core/) và Pha 2 (FastAPI OpenAPI 3.1 tại DEMO/api/). Bộ chấm điểm tương tác DEMO/core/metrics_bridge.py đồng bộ trực tiếp hàm EvalAIAnswerProcessor + 10-way LOO từ TRAIN/src/metrics.py, phục vụ toàn bộ 14 cấu hình đã hoàn tất trên SmolVLM-500M-Base từ gamusa/crossvqa-checkpoints (Z0, B1–B5 và 8 điểm ít mẫu 1%–25%), trong khi cặp B6/M1 đang chờ lượt chạy Colab để tích hợp bổ sung còn M2–M3 nằm ngoài phạm vi triển khai đồ án hiện tại. Bảng 4.1 tóm tắt năm tầng kiến trúc.",
+                "Nhằm trực quan hóa năng lực đọc hiểu văn bản liên miền và minh họa trực tiếp hiện tượng chuyển giao – quên tri thức giữa các cấu hình thực nghiệm đã hoàn tất ở Chương 3, hệ thống ứng dụng CrossVQA Demo (thư mục DEMO/) đã được xây dựng hoàn chỉnh theo hai pha: Pha 1 (Gradio 6 trên lõi dùng chung DEMO/core/) và Pha 2 (FastAPI OpenAPI 3.1 tại DEMO/api/). Bộ chấm điểm tương tác DEMO/core/metrics_bridge.py đồng bộ trực tiếp hàm EvalAIAnswerProcessor + 10-way LOO từ TRAIN/src/metrics.py, trình bày bảng kết quả chuẩn hóa cùng 14 adapter đơn LoRA (Z0, B1–B5, Few-Shot 1%–25%) trên giao diện suy luận trực tiếp; đồng thời cặp B6 và M1 đã hoàn tất đánh giá định lượng ở Chương 3 và lưu trữ trên kho gamusa/crossvqa-checkpoints (nhóm M2–M3 nằm ngoài phạm vi triển khai đồ án hiện tại). Bảng 4.1 tóm tắt năm tầng kiến trúc.",
                 False,
                 False,
             )
@@ -2581,7 +2656,7 @@ def build_final_thesis_report(
         [
             ("1. Định lượng khoảng cách miền & thiết lập mốc Z0 (H1): ", True, False),
             (
-                "Phân tích toàn diện 84 414 câu hỏi cho thấy sự phân kỳ sâu sắc giữa DocVQA và TextVQA về độ phân giải (3.80 vs 0.78 MP), mật độ chữ (158 vs 10 token OCR), tỷ lệ khung hình và bản chất trích xuất; đồng thời chứng minh phân tách tuyến tính rõ nét trên SmolVLM-500M-Base (RKHS MMD = 0.9186, Proxy A-distance = 1.9924, 99.81%) cùng mức neo Z0 trên NEW_test (0.84% DocVQA ANLS / 24.08% TextVQA Official Acc) cung cấp dư địa đo lường rộng hơn hẳn Qwen2-VL-2B đã chạm trần 0.9458 (không suy diễn độ sạch tiền huấn luyện từ Z0).",
+                "Phân tích toàn diện 84 414 câu hỏi cho thấy sự phân kỳ sâu sắc giữa DocVQA và TextVQA về độ phân giải (3.80 vs 0.78 MP), mật độ chữ (158 vs 10 token OCR), tỷ lệ khung hình và bản chất trích xuất; đồng thời chứng minh phân tách tuyến tính rõ nét trên SmolVLM-500M-Base (RKHS MMD = 0.9168, Proxy A-distance = 1.9824, 99.56%) cùng mức neo Z0 trên NEW_test (0.84% DocVQA ANLS / 24.08% TextVQA Official Acc) cung cấp dư địa đo lường rộng hơn hẳn Qwen2-VL-2B đã chạm trần 0.9458 (không suy diễn độ sạch tiền huấn luyện từ Z0).",
                 False,
                 False,
             ),
@@ -2607,9 +2682,9 @@ def build_final_thesis_report(
     _replace_paragraph_runs(
         p_k3,
         [
-            ("3. Kết quả thực nghiệm & kiểm định phân cụm trên NEW_test (H2–H5): ", True, False),
+            ("3. Kết quả thực nghiệm & kiểm định phân cụm trên NEW_test (Z0, B1–B6, M1): ", True, False),
             (
-                "Hoàn tất đánh giá 14 cấu hình (Z0, B1–B5, Few-Shot 1%–25%) theo chuẩn EvalAI + LOO với kiểm định hoán vị ghép cặp theo cụm (G = 602 / G = 2 537): B4 đạt đỉnh TextVQA 58.96% (TG = +4.28%, p = 0.0002) kèm FR = +11.65%, B5 đảo chiều đạt 71.36% DocVQA ANLS (FR = -3.67%, p = 0.0002), B3 giảm quên (FR = +4.44%) nhưng vướng negative transfer và chênh lệch 0.5x tiếp xúc/miền, đồng thời BÁC BỎ Giả thuyết H4 trên ít mẫu TextVQA 1%–25% (-0.43% đến -2.30%, p = 0.0006 tại 25%).",
+                "Hoàn tất đánh giá toàn diện trên NEW_test theo chuẩn EvalAI + LOO với kiểm định hoán vị ghép cặp theo cụm (G = 602 / G = 2 537): trên nhóm cơ sở, B4 đạt đỉnh TextVQA 58.96% (TG = +4.28%, p = 0.0002) kèm FR = +11.65%, B5 đảo chiều đạt 71.36% DocVQA ANLS (FR = -3.67%), B3 giảm quên (FR = +4.44%) nhưng vướng negative transfer và chênh lệch 0.5x tiếp xúc/miền, đồng thời BÁC BỎ Giả thuyết H4 trên ít mẫu TextVQA 1%–25% (-0.43% đến -2.30%, p = 0.0006 tại 25%). Khẳng định đóng góp cốt lõi, kiến trúc đề xuất M1 (Dual-LoRA + Soft Router + 1:4 Anchor) đạt Harmonic Mean cao nhất 61.05% (66.50% DocVQA với FR = +1.19% p = 0.0634 n.s.; 56.43% TextVQA với +1.75% TG p = 0.0096), vượt trội rõ rệt so với B6 Hard Router (57.74% HM, p = 0.0002) và M1_hard (59.67% HM).",
                 False,
                 False,
             ),
@@ -2621,9 +2696,9 @@ def build_final_thesis_report(
     _replace_paragraph_runs(
         p_k4,
         [
-            ("4. Phân tích lỗi 200/200 hoàn chỉnh, ứng dụng DEMO/ & cấu hình B6/M1: ", True, False),
+            ("4. Phân tích lỗi 200/200 hoàn chỉnh, ứng dụng DEMO/ & nguyên mẫu mở rộng: ", True, False),
             (
-                "Hoàn thành 100% kiểm tra trực quan 200/200 mẫu lỗi B4 (E3 65% DocVQA; E1 38% & E2 28% TextVQA; E4 giảm còn 13% sau EvalAI) kèm bộ công cụ kiểm tra mù đôi cho thành viên; triển khai ứng dụng Gradio/FastAPI DEMO/ với 16 test tự động; đồng thời chuẩn hóa cấu hình và unit-test sẵn sàng chạy GPU cho B6 (Hard Router) và M1 (Soft Router + Anchor replay), cô lập rõ M2–M3 ở dạng nguyên mẫu mã nguồn.",
+                "Hoàn thành 100% kiểm tra trực quan 200/200 mẫu lỗi B4 (E3 65% DocVQA; E1 38% & E2 28% TextVQA; E4 giảm còn 13% sau EvalAI) kèm bộ công cụ kiểm tra mù đôi cho thành viên; triển khai ứng dụng Gradio/FastAPI DEMO/ với 16 test tự động; đồng bộ 144 tệp trọng số/log lên gamusa/crossvqa-checkpoints; đồng thời cô lập rõ M2, M3 và Given-OCR ở dạng nguyên mẫu mã nguồn đã kiểm thử đơn vị (29/29 CPU tests).",
                 False,
                 False,
             ),
@@ -2652,7 +2727,7 @@ def build_final_thesis_report(
         p_lim,
         [
             (
-                "Thứ nhất, toàn bộ thực nghiệm chạy trên một hạt giống cố định (seed = 42), nên CI phản ánh độ bất định lấy mẫu ở cấp cụm trên tập kiểm thử chứ chưa đo phương sai tối ưu hóa đa seed; ngoài ra, B3 mới chạy 1 epoch (0.5x lượt tiếp xúc/miền so với B4/B5). Thứ hai, bộ thí nghiệm đối chứng định tuyến cứng vs. mềm (B6 & M1) đang xếp hàng chờ thực thi GPU trên Colab (với 258 CU khả dụng), trong khi các nhánh mở rộng M2, M3, Given-OCR và InfoNCE hiện chỉ dừng ở mức nguyên mẫu mã nguồn đã kiểm thử đơn vị trên CPU và chưa được xác thực trên GPU.",
+                "Thứ nhất, toàn bộ thực nghiệm chạy trên một hạt giống cố định (seed = 42), nên CI phản ánh độ bất định lấy mẫu ở cấp cụm trên tập kiểm thử chứ chưa đo phương sai tối ưu hóa đa seed; ngoài ra, B3 mới chạy 1 epoch (0.5x lượt tiếp xúc/miền so với B4/B5). Thứ hai, dù B6 và M1 đã hoàn tất kiểm chứng định lượng trên GPU L4, các nhánh mở rộng bậc cao M2 (MK-MMD/InfoNCE), M3 (Curriculum 3D) và Given-OCR hiện mới dừng ở mức nguyên mẫu mã nguồn đã kiểm thử đơn vị trên CPU và chưa được đánh giá trên GPU quy mô đầy đủ.",
                 False,
                 False,
             )
@@ -2665,9 +2740,9 @@ def build_final_thesis_report(
     _replace_paragraph_runs(
         p_fut1,
         [
-            ("1. Hoàn tất thực thi GPU cho B6 (Hard Router) và M1 (Soft Router), cùng đối chứng B3 (2 epoch): ", True, False),
+            ("1. Hoàn thiện đối chứng B3 (2 epoch) và xác thực đa hạt giống (multi-seed): ", True, False),
             (
-                "Thực thi Notebook 04_M1_M3_CrossVQA_Proposed.ipynb trên Google Colab (tận dụng 258 CU hiện có) để thu kết quả NEW_test chính thức cho B6, B6_soft, M1 và M1_hard; tùy thuộc hạn mức CU còn lại sau B6/M1 để chạy bổ sung B3 (2 epoch, 2 210 bước) nhằm tách bạch dứt điểm ảnh hưởng ngân sách và xung đột gradient.",
+                "Bổ sung thực nghiệm B3 (2 epoch, 2 210 bước) trên cùng ngân sách tiếp xúc với B4/B5 và lặp lại cặp B6/M1 trên tối thiểu 3 seed độc lập (42, 43, 44) để định lượng đầy đủ phương sai tối ưu hóa.",
                 False,
                 False,
             ),
@@ -2747,6 +2822,8 @@ def validate_thesis_docx(orig_path: Path, new_path: Path, remove_wip_header: boo
         "Chờ kiểm tra trực quan (E1 / E2 / E3 qua Notebook 01)",
         "144/200 mẫu lỗi của B4",
         "DANH MỤC THUẬT NGỮ VÀ CHỮ VIẾT TẮT",
+        "đang xếp hàng chờ thực thi GPU",
+        "đang chờ lượt chạy Colab",
     ]
     for f_txt in forbidden:
         assert f_txt not in full_text, f"Forbidden stale phrase still present: {f_txt!r}"
@@ -2757,6 +2834,10 @@ def validate_thesis_docx(orig_path: Path, new_path: Path, remove_wip_header: boo
         "TÓM TẮT ĐỒ ÁN",
         "BÁC BỎ Giả thuyết H4",
         "58.96%",
+        "61.05%",
+        "66.50%",
+        "56.43%",
+        "57.74%",
         "49 (24.5%)",
         "Hình 3.9:",
     ]

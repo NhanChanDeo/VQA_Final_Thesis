@@ -7,7 +7,7 @@
   "checkpoint_tag": "frozen",
   "metrics": {
     "docvqa_anls": 0.00839,
-    "docvqa_vqa_accuracy": 0.001347,
+    "docvqa_vqa_accuracy": 0.001271,
     "textvqa_anls": 0.30766,
     "textvqa_vqa_accuracy": 0.240804,
     "harmonic_mean": 0.016215

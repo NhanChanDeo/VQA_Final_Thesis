@@ -1,6 +1,6 @@
 {
   "docvqa_anls": 0.544717,
-  "docvqa_vqa_accuracy": 0.291653,
+  "docvqa_vqa_accuracy": 0.173945,
   "textvqa_anls": 0.666921,
   "textvqa_vqa_accuracy": 0.507727,
   "harmonic_mean": 0.525572,

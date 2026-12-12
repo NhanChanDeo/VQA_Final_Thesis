@@ -24,7 +24,7 @@ training:
   elapsed_sec: 14697.36
 evaluation_results:
   docvqa_anls: 0.658481
-  docvqa_vqa_accuracy: 0.379454
+  docvqa_vqa_accuracy: 0.226301
   textvqa_anls: 0.545861
   textvqa_vqa_accuracy: 0.384406
   harmonic_mean: 0.485429
