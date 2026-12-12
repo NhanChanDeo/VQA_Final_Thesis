@@ -1,0 +1,15 @@
+{
+  "exp": "M1_hard",
+  "model": "smolvlm_500m",
+  "seed": 42,
+  "few_shot_pct": 100,
+  "eval_split": "validation",
+  "checkpoint_tag": "best",
+  "metrics": {
+    "docvqa_anls": 0.641836,
+    "docvqa_vqa_accuracy": 0.220358,
+    "textvqa_anls": 0.715362,
+    "textvqa_vqa_accuracy": 0.557937,
+    "harmonic_mean": 0.596953
+  }
+}
