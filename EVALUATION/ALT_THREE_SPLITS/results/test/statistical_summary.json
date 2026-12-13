@@ -22,7 +22,7 @@
       "source_namespace": "ebs64_v2",
       "used_fallback": false,
       "status": "loaded",
-      "run_dir": "TRAIN\\ALT_THREE_SPLITS\\runs\\smolvlm_500m\\Z0"
+      "run_dir": "TRAIN/ALT_THREE_SPLITS/runs/smolvlm_500m/Z0"
     },
     {
       "exp": "B1",
@@ -32,7 +32,7 @@
       "source_namespace": "ebs64_v2",
       "used_fallback": false,
       "status": "loaded",
-      "run_dir": "TRAIN\\ALT_THREE_SPLITS\\runs\\smolvlm_500m\\ebs64_v2\\B1_target_only\\seed_42"
+      "run_dir": "TRAIN/ALT_THREE_SPLITS/runs/smolvlm_500m/ebs64_v2/B1_target_only/seed_42"
     },
     {
       "exp": "B2",
@@ -42,7 +42,7 @@
       "source_namespace": "ebs64_v2",
       "used_fallback": false,
       "status": "loaded",
-      "run_dir": "TRAIN\\ALT_THREE_SPLITS\\runs\\smolvlm_500m\\ebs64_v2\\B2_source_only\\seed_42"
+      "run_dir": "TRAIN/ALT_THREE_SPLITS/runs/smolvlm_500m/ebs64_v2/B2_source_only/seed_42"
     },
     {
       "exp": "B3",
@@ -52,7 +52,7 @@
       "source_namespace": "ebs64_v2",
       "used_fallback": false,
       "status": "loaded",
-      "run_dir": "TRAIN\\ALT_THREE_SPLITS\\runs\\smolvlm_500m\\ebs64_v2\\B3_joint\\seed_42"
+      "run_dir": "TRAIN/ALT_THREE_SPLITS/runs/smolvlm_500m/ebs64_v2/B3_joint/seed_42"
     },
     {
       "exp": "B4",
@@ -62,7 +62,7 @@
       "source_namespace": "ebs64_v2",
       "used_fallback": false,
       "status": "loaded",
-      "run_dir": "TRAIN\\ALT_THREE_SPLITS\\runs\\smolvlm_500m\\ebs64_v2\\B4_seq_doc2text\\seed_42"
+      "run_dir": "TRAIN/ALT_THREE_SPLITS/runs/smolvlm_500m/ebs64_v2/B4_seq_doc2text/seed_42"
     },
     {
       "exp": "B5",
@@ -72,7 +72,7 @@
       "source_namespace": "ebs64_v2",
       "used_fallback": false,
       "status": "loaded",
-      "run_dir": "TRAIN\\ALT_THREE_SPLITS\\runs\\smolvlm_500m\\ebs64_v2\\B5_seq_text2doc\\seed_42"
+      "run_dir": "TRAIN/ALT_THREE_SPLITS/runs/smolvlm_500m/ebs64_v2/B5_seq_text2doc/seed_42"
     },
     {
       "exp": "B6",
@@ -82,7 +82,7 @@
       "source_namespace": "ebs64_v2",
       "used_fallback": false,
       "status": "loaded",
-      "run_dir": "TRAIN\\ALT_THREE_SPLITS\\runs\\smolvlm_500m\\ebs64_v2\\B6_ind_dual_hard\\seed_42"
+      "run_dir": "TRAIN/ALT_THREE_SPLITS/runs/smolvlm_500m/ebs64_v2/B6_ind_dual_hard/seed_42"
     },
     {
       "exp": "B6_soft",
@@ -92,7 +92,7 @@
       "source_namespace": "ebs64_v2",
       "used_fallback": false,
       "status": "loaded",
-      "run_dir": "TRAIN\\ALT_THREE_SPLITS\\runs\\smolvlm_500m\\ebs64_v2\\B6_ind_dual_soft\\seed_42"
+      "run_dir": "TRAIN/ALT_THREE_SPLITS/runs/smolvlm_500m/ebs64_v2/B6_ind_dual_soft/seed_42"
     },
     {
       "exp": "M1",
@@ -102,7 +102,7 @@
       "source_namespace": "ebs64_v2",
       "used_fallback": false,
       "status": "loaded",
-      "run_dir": "TRAIN\\ALT_THREE_SPLITS\\runs\\smolvlm_500m\\ebs64_v2\\M1_dual_lora\\seed_42"
+      "run_dir": "TRAIN/ALT_THREE_SPLITS/runs/smolvlm_500m/ebs64_v2/M1_dual_lora/seed_42"
     },
     {
       "exp": "M1_hard",
@@ -112,7 +112,7 @@
       "source_namespace": "ebs64_v2",
       "used_fallback": false,
       "status": "loaded",
-      "run_dir": "TRAIN\\ALT_THREE_SPLITS\\runs\\smolvlm_500m\\ebs64_v2\\M1_dual_lora_hard\\seed_42"
+      "run_dir": "TRAIN/ALT_THREE_SPLITS/runs/smolvlm_500m/ebs64_v2/M1_dual_lora_hard/seed_42"
     },
     {
       "exp": "M2",
@@ -142,7 +142,7 @@
       "source_namespace": "ebs64_v2",
       "used_fallback": false,
       "status": "loaded",
-      "run_dir": "TRAIN\\ALT_THREE_SPLITS\\runs\\smolvlm_500m\\ebs64_v2\\few_shot\\B1_pct_01\\seed_42"
+      "run_dir": "TRAIN/ALT_THREE_SPLITS/runs/smolvlm_500m/ebs64_v2/few_shot/B1_pct_01/seed_42"
     },
     {
       "exp": "B1",
@@ -152,7 +152,7 @@
       "source_namespace": "ebs64_v2",
       "used_fallback": false,
       "status": "loaded",
-      "run_dir": "TRAIN\\ALT_THREE_SPLITS\\runs\\smolvlm_500m\\ebs64_v2\\few_shot\\B1_pct_05\\seed_42"
+      "run_dir": "TRAIN/ALT_THREE_SPLITS/runs/smolvlm_500m/ebs64_v2/few_shot/B1_pct_05/seed_42"
     },
     {
       "exp": "B1",
@@ -162,7 +162,7 @@
       "source_namespace": "ebs64_v2",
       "used_fallback": false,
       "status": "loaded",
-      "run_dir": "TRAIN\\ALT_THREE_SPLITS\\runs\\smolvlm_500m\\ebs64_v2\\few_shot\\B1_pct_10\\seed_42"
+      "run_dir": "TRAIN/ALT_THREE_SPLITS/runs/smolvlm_500m/ebs64_v2/few_shot/B1_pct_10/seed_42"
     },
     {
       "exp": "B1",
@@ -172,7 +172,7 @@
       "source_namespace": "ebs64_v2",
       "used_fallback": false,
       "status": "loaded",
-      "run_dir": "TRAIN\\ALT_THREE_SPLITS\\runs\\smolvlm_500m\\ebs64_v2\\few_shot\\B1_pct_25\\seed_42"
+      "run_dir": "TRAIN/ALT_THREE_SPLITS/runs/smolvlm_500m/ebs64_v2/few_shot/B1_pct_25/seed_42"
     },
     {
       "exp": "B4",
@@ -182,7 +182,7 @@
       "source_namespace": "ebs64_v2",
       "used_fallback": false,
       "status": "loaded",
-      "run_dir": "TRAIN\\ALT_THREE_SPLITS\\runs\\smolvlm_500m\\ebs64_v2\\few_shot\\B4_pct_01\\seed_42"
+      "run_dir": "TRAIN/ALT_THREE_SPLITS/runs/smolvlm_500m/ebs64_v2/few_shot/B4_pct_01/seed_42"
     },
     {
       "exp": "B4",
@@ -192,7 +192,7 @@
       "source_namespace": "ebs64_v2",
       "used_fallback": false,
       "status": "loaded",
-      "run_dir": "TRAIN\\ALT_THREE_SPLITS\\runs\\smolvlm_500m\\ebs64_v2\\few_shot\\B4_pct_05\\seed_42"
+      "run_dir": "TRAIN/ALT_THREE_SPLITS/runs/smolvlm_500m/ebs64_v2/few_shot/B4_pct_05/seed_42"
     },
     {
       "exp": "B4",
@@ -202,7 +202,7 @@
       "source_namespace": "ebs64_v2",
       "used_fallback": false,
       "status": "loaded",
-      "run_dir": "TRAIN\\ALT_THREE_SPLITS\\runs\\smolvlm_500m\\ebs64_v2\\few_shot\\B4_pct_10\\seed_42"
+      "run_dir": "TRAIN/ALT_THREE_SPLITS/runs/smolvlm_500m/ebs64_v2/few_shot/B4_pct_10/seed_42"
     },
     {
       "exp": "B4",
@@ -212,7 +212,7 @@
       "source_namespace": "ebs64_v2",
       "used_fallback": false,
       "status": "loaded",
-      "run_dir": "TRAIN\\ALT_THREE_SPLITS\\runs\\smolvlm_500m\\ebs64_v2\\few_shot\\B4_pct_25\\seed_42"
+      "run_dir": "TRAIN/ALT_THREE_SPLITS/runs/smolvlm_500m/ebs64_v2/few_shot/B4_pct_25/seed_42"
     }
   ],
   "main_results": [
@@ -224,7 +224,7 @@
       "source_namespace": "ebs64_v2",
       "used_fallback": false,
       "few_shot_pct": 100,
-      "run_dir": "TRAIN\\ALT_THREE_SPLITS\\runs\\smolvlm_500m\\Z0",
+      "run_dir": "TRAIN/ALT_THREE_SPLITS/runs/smolvlm_500m/Z0",
       "docvqa_anls": {
         "mean": 0.00839,
         "ci_low": 0.005905,
@@ -297,7 +297,7 @@
       "source_namespace": "ebs64_v2",
       "used_fallback": false,
       "few_shot_pct": 100,
-      "run_dir": "TRAIN\\ALT_THREE_SPLITS\\runs\\smolvlm_500m\\ebs64_v2\\B1_target_only\\seed_42",
+      "run_dir": "TRAIN/ALT_THREE_SPLITS/runs/smolvlm_500m/ebs64_v2/B1_target_only/seed_42",
       "docvqa_anls": {
         "mean": 0.430911,
         "ci_low": 0.415744,
@@ -358,7 +358,7 @@
       "source_namespace": "ebs64_v2",
       "used_fallback": false,
       "few_shot_pct": 100,
-      "run_dir": "TRAIN\\ALT_THREE_SPLITS\\runs\\smolvlm_500m\\ebs64_v2\\B2_source_only\\seed_42",
+      "run_dir": "TRAIN/ALT_THREE_SPLITS/runs/smolvlm_500m/ebs64_v2/B2_source_only/seed_42",
       "docvqa_anls": {
         "mean": 0.676882,
         "ci_low": 0.662881,
@@ -419,7 +419,7 @@
       "source_namespace": "ebs64_v2",
       "used_fallback": false,
       "few_shot_pct": 100,
-      "run_dir": "TRAIN\\ALT_THREE_SPLITS\\runs\\smolvlm_500m\\ebs64_v2\\B3_joint\\seed_42",
+      "run_dir": "TRAIN/ALT_THREE_SPLITS/runs/smolvlm_500m/ebs64_v2/B3_joint/seed_42",
       "docvqa_anls": {
         "mean": 0.632469,
         "ci_low": 0.61891,
@@ -492,7 +492,7 @@
       "source_namespace": "ebs64_v2",
       "used_fallback": false,
       "few_shot_pct": 100,
-      "run_dir": "TRAIN\\ALT_THREE_SPLITS\\runs\\smolvlm_500m\\ebs64_v2\\B4_seq_doc2text\\seed_42",
+      "run_dir": "TRAIN/ALT_THREE_SPLITS/runs/smolvlm_500m/ebs64_v2/B4_seq_doc2text/seed_42",
       "docvqa_anls": {
         "mean": 0.560368,
         "ci_low": 0.545752,
@@ -565,7 +565,7 @@
       "source_namespace": "ebs64_v2",
       "used_fallback": false,
       "few_shot_pct": 100,
-      "run_dir": "TRAIN\\ALT_THREE_SPLITS\\runs\\smolvlm_500m\\ebs64_v2\\B5_seq_text2doc\\seed_42",
+      "run_dir": "TRAIN/ALT_THREE_SPLITS/runs/smolvlm_500m/ebs64_v2/B5_seq_text2doc/seed_42",
       "docvqa_anls": {
         "mean": 0.713605,
         "ci_low": 0.700588,
@@ -638,7 +638,7 @@
       "source_namespace": "ebs64_v2",
       "used_fallback": false,
       "few_shot_pct": 100,
-      "run_dir": "TRAIN\\ALT_THREE_SPLITS\\runs\\smolvlm_500m\\ebs64_v2\\B6_ind_dual_hard\\seed_42",
+      "run_dir": "TRAIN/ALT_THREE_SPLITS/runs/smolvlm_500m/ebs64_v2/B6_ind_dual_hard/seed_42",
       "docvqa_anls": {
         "mean": 0.635506,
         "ci_low": 0.620385,
@@ -711,7 +711,7 @@
       "source_namespace": "ebs64_v2",
       "used_fallback": false,
       "few_shot_pct": 100,
-      "run_dir": "TRAIN\\ALT_THREE_SPLITS\\runs\\smolvlm_500m\\ebs64_v2\\B6_ind_dual_soft\\seed_42",
+      "run_dir": "TRAIN/ALT_THREE_SPLITS/runs/smolvlm_500m/ebs64_v2/B6_ind_dual_soft/seed_42",
       "docvqa_anls": {
         "mean": 0.636868,
         "ci_low": 0.622064,
@@ -784,7 +784,7 @@
       "source_namespace": "ebs64_v2",
       "used_fallback": false,
       "few_shot_pct": 100,
-      "run_dir": "TRAIN\\ALT_THREE_SPLITS\\runs\\smolvlm_500m\\ebs64_v2\\M1_dual_lora\\seed_42",
+      "run_dir": "TRAIN/ALT_THREE_SPLITS/runs/smolvlm_500m/ebs64_v2/M1_dual_lora/seed_42",
       "docvqa_anls": {
         "mean": 0.665004,
         "ci_low": 0.650559,
@@ -857,7 +857,7 @@
       "source_namespace": "ebs64_v2",
       "used_fallback": false,
       "few_shot_pct": 100,
-      "run_dir": "TRAIN\\ALT_THREE_SPLITS\\runs\\smolvlm_500m\\ebs64_v2\\M1_dual_lora_hard\\seed_42",
+      "run_dir": "TRAIN/ALT_THREE_SPLITS/runs/smolvlm_500m/ebs64_v2/M1_dual_lora_hard/seed_42",
       "docvqa_anls": {
         "mean": 0.634654,
         "ci_low": 0.61948,
@@ -932,7 +932,7 @@
       "source_namespace": "ebs64_v2",
       "used_fallback": false,
       "few_shot_pct": 1,
-      "run_dir": "TRAIN\\ALT_THREE_SPLITS\\runs\\smolvlm_500m\\ebs64_v2\\few_shot\\B1_pct_01\\seed_42",
+      "run_dir": "TRAIN/ALT_THREE_SPLITS/runs/smolvlm_500m/ebs64_v2/few_shot/B1_pct_01/seed_42",
       "docvqa_anls": {
         "mean": 0.014227,
         "ci_low": 0.010766,
@@ -993,7 +993,7 @@
       "source_namespace": "ebs64_v2",
       "used_fallback": false,
       "few_shot_pct": 1,
-      "run_dir": "TRAIN\\ALT_THREE_SPLITS\\runs\\smolvlm_500m\\ebs64_v2\\few_shot\\B4_pct_01\\seed_42",
+      "run_dir": "TRAIN/ALT_THREE_SPLITS/runs/smolvlm_500m/ebs64_v2/few_shot/B4_pct_01/seed_42",
       "docvqa_anls": {
         "mean": 0.583049,
         "ci_low": 0.568254,
@@ -1066,7 +1066,7 @@
       "source_namespace": "ebs64_v2",
       "used_fallback": false,
       "few_shot_pct": 5,
-      "run_dir": "TRAIN\\ALT_THREE_SPLITS\\runs\\smolvlm_500m\\ebs64_v2\\few_shot\\B1_pct_05\\seed_42",
+      "run_dir": "TRAIN/ALT_THREE_SPLITS/runs/smolvlm_500m/ebs64_v2/few_shot/B1_pct_05/seed_42",
       "docvqa_anls": {
         "mean": 0.136999,
         "ci_low": 0.126526,
@@ -1127,7 +1127,7 @@
       "source_namespace": "ebs64_v2",
       "used_fallback": false,
       "few_shot_pct": 5,
-      "run_dir": "TRAIN\\ALT_THREE_SPLITS\\runs\\smolvlm_500m\\ebs64_v2\\few_shot\\B4_pct_05\\seed_42",
+      "run_dir": "TRAIN/ALT_THREE_SPLITS/runs/smolvlm_500m/ebs64_v2/few_shot/B4_pct_05/seed_42",
       "docvqa_anls": {
         "mean": 0.571778,
         "ci_low": 0.556545,
@@ -1200,7 +1200,7 @@
       "source_namespace": "ebs64_v2",
       "used_fallback": false,
       "few_shot_pct": 10,
-      "run_dir": "TRAIN\\ALT_THREE_SPLITS\\runs\\smolvlm_500m\\ebs64_v2\\few_shot\\B1_pct_10\\seed_42",
+      "run_dir": "TRAIN/ALT_THREE_SPLITS/runs/smolvlm_500m/ebs64_v2/few_shot/B1_pct_10/seed_42",
       "docvqa_anls": {
         "mean": 0.26777,
         "ci_low": 0.253678,
@@ -1261,7 +1261,7 @@
       "source_namespace": "ebs64_v2",
       "used_fallback": false,
       "few_shot_pct": 10,
-      "run_dir": "TRAIN\\ALT_THREE_SPLITS\\runs\\smolvlm_500m\\ebs64_v2\\few_shot\\B4_pct_10\\seed_42",
+      "run_dir": "TRAIN/ALT_THREE_SPLITS/runs/smolvlm_500m/ebs64_v2/few_shot/B4_pct_10/seed_42",
       "docvqa_anls": {
         "mean": 0.589143,
         "ci_low": 0.574422,
@@ -1334,7 +1334,7 @@
       "source_namespace": "ebs64_v2",
       "used_fallback": false,
       "few_shot_pct": 25,
-      "run_dir": "TRAIN\\ALT_THREE_SPLITS\\runs\\smolvlm_500m\\ebs64_v2\\few_shot\\B1_pct_25\\seed_42",
+      "run_dir": "TRAIN/ALT_THREE_SPLITS/runs/smolvlm_500m/ebs64_v2/few_shot/B1_pct_25/seed_42",
       "docvqa_anls": {
         "mean": 0.416107,
         "ci_low": 0.400344,
@@ -1395,7 +1395,7 @@
       "source_namespace": "ebs64_v2",
       "used_fallback": false,
       "few_shot_pct": 25,
-      "run_dir": "TRAIN\\ALT_THREE_SPLITS\\runs\\smolvlm_500m\\ebs64_v2\\few_shot\\B4_pct_25\\seed_42",
+      "run_dir": "TRAIN/ALT_THREE_SPLITS/runs/smolvlm_500m/ebs64_v2/few_shot/B4_pct_25/seed_42",
       "docvqa_anls": {
         "mean": 0.537716,
         "ci_low": 0.522743,
@@ -1468,7 +1468,7 @@
       "source_namespace": "ebs64_v2",
       "used_fallback": false,
       "few_shot_pct": 100,
-      "run_dir": "TRAIN\\ALT_THREE_SPLITS\\runs\\smolvlm_500m\\ebs64_v2\\B1_target_only\\seed_42",
+      "run_dir": "TRAIN/ALT_THREE_SPLITS/runs/smolvlm_500m/ebs64_v2/B1_target_only/seed_42",
       "docvqa_anls": {
         "mean": 0.430911,
         "ci_low": 0.415744,
@@ -1529,7 +1529,7 @@
       "source_namespace": "ebs64_v2",
       "used_fallback": false,
       "few_shot_pct": 100,
-      "run_dir": "TRAIN\\ALT_THREE_SPLITS\\runs\\smolvlm_500m\\ebs64_v2\\B4_seq_doc2text\\seed_42",
+      "run_dir": "TRAIN/ALT_THREE_SPLITS/runs/smolvlm_500m/ebs64_v2/B4_seq_doc2text/seed_42",
       "docvqa_anls": {
         "mean": 0.560368,
         "ci_low": 0.545752,
