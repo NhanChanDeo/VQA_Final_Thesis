@@ -1,0 +1,8 @@
+{
+  "docvqa_anls": 0.713361,
+  "docvqa_vqa_accuracy": 0.257846,
+  "textvqa_anls": 0.738538,
+  "textvqa_vqa_accuracy": 0.580769,
+  "harmonic_mean": 0.640273,
+  "selection_score": 0.640273
+}
