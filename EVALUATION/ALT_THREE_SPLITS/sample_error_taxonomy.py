@@ -714,10 +714,10 @@ function drawImage(r) {{
       ctx.lineWidth = Math.max(1.5, img.width / 500);
       r.ocr_boxes.slice(0, 120).forEach(b => {{
         if (!Array.isArray(b) || b.length < 4) return;
-        const x = (b[0] / 1000.0) * img.width;
-        const y = (b[1] / 1000.0) * img.height;
-        const w = ((b[2] - b[0]) / 1000.0) * img.width;
-        const h = ((b[3] - b[1]) / 1000.0) * img.height;
+        const y = (b[0] / 1000.0) * img.height;
+        const x = (b[1] / 1000.0) * img.width;
+        const h = ((b[2] - b[0]) / 1000.0) * img.height;
+        const w = ((b[3] - b[1]) / 1000.0) * img.width;
         ctx.strokeRect(x, y, w, h);
       }});
     }}
