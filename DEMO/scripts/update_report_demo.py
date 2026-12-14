@@ -236,7 +236,7 @@ def update_report(input_path: Path, output_path: Path, screenshots_dir: Path) ->
         p_toc_fig_41,
         [
             ("Hình 4.1:", True, False),
-            (" Giao diện suy luận đơn mô hình (Tab 1 — Interactive VQA), kiểm tra trạng thái Hugging Face Hub và danh sách 5 ảnh truy cập gần nhất.", False, False),
+            (" Giao diện suy luận đơn mô hình (Tab 1 — Interactive VQA), trạng thái kho Hugging Face Hub và danh sách 5 ảnh truy cập gần nhất trên CrossVQA Demo.", False, False),
         ],
         size_pt=13.0,
         space_after_pt=2,
@@ -264,7 +264,7 @@ def update_report(input_path: Path, output_path: Path, screenshots_dir: Path) ->
         p_toc_fig_43,
         [
             ("Hình 4.4:", True, False),
-            (" Bảng điều khiển tổng hợp kết quả kiểm thử độc lập NEW_test và thư viện biểu đồ (Tab 4 — Thesis Benchmark Dashboard).", False, False),
+            (" Bảng điều khiển tổng hợp kết quả định lượng NEW_test và thư viện biểu đồ công bố (Tab 4 — Thesis Benchmark Dashboard).", False, False),
         ],
         style="Normal",
         size_pt=13.0,
@@ -274,7 +274,7 @@ def update_report(input_path: Path, output_path: Path, screenshots_dir: Path) ->
         p_toc_fig_44,
         [
             ("Hình 4.5:", True, False),
-            (" Tài liệu tương tác OpenAPI 3.1 / Swagger UI (/docs) của dịch vụ FastAPI REST API.", False, False),
+            (" Giao diện tài liệu tương tác OpenAPI 3.1 / Swagger UI (/docs) của dịch vụ FastAPI REST API.", False, False),
         ],
         style="Normal",
         size_pt=13.0,
@@ -1162,8 +1162,8 @@ def build_final_thesis_report(
         size_pt=14.0,
     )
 
-    # Fix static TOC entries & add front-matter entries after LỜI CẢM ƠN
-    p_toc_thanks = _find_paragraph_by_prefix(doc, "LỜI CẢM ƠN")
+    # Fix static TOC entries & add front-matter entries after LỜI CẢM ƠN (skip Heading 1 at P0004)
+    p_toc_thanks = _find_paragraph_by_prefix(doc, "LỜI CẢM ƠN", start_idx=12)
     if p_toc_thanks.style and p_toc_thanks.style.name.startswith("toc"):
         p_toc_tt = _insert_static_toc_entry_after(p_toc_thanks, "TÓM TẮT ĐỒ ÁN / ABSTRACT", "4")
         _insert_static_toc_entry_after(p_toc_tt, "BẢNG PHÂN CHIA CÔNG VIỆC", "5")
@@ -1171,8 +1171,8 @@ def build_final_thesis_report(
         ("DANH MỤC THUẬT NGỮ VÀ CHỮ VIẾT TẮT", "DANH MỤC THUẬT NGỮ VÀ KHÁI NIỆM"),
         ("2.3.1 Lựa chọn mô hình nền tảng", "2.3.1 Lựa chọn mô hình nền tảng SmolVLM-500M-Base và đánh giá mức neo Zero-Shot (Z0)"),
         ("2.3.2.1 Cấu trúc Adapter tách biệt", "2.3.2.1 Cấu trúc Dual-LoRA (A_doc, A_scene), Baseline Hard Router B6 và Soft Router M1"),
-        ("2.3.2.2 Hàm mục tiêu kết hợp", "2.3.2.2 Hàm mục tiêu định tuyến mềm M1 và nguyên mẫu căn chỉnh liên miền (M2)"),
-        ("2.3.2.3 Cầu nối miền giả lập", "2.3.2.3 Nguyên mẫu cầu nối miền giả lập theo giáo trình (M3 — Chưa kiểm chứng GPU)"),
+        ("2.3.2.2 Hàm mục tiêu kết hợp", "2.3.2.2 Hàm mục tiêu định tuyến mềm M1 và hướng phát triển căn chỉnh liên miền (M2 — Future Work)"),
+        ("2.3.2.3 Cầu nối miền giả lập", "2.3.2.3 Hướng phát triển cầu nối miền giả lập theo giáo trình (M3 — Future Work)"),
         ("3.2.1 Kiểm chứng điểm neo Zero-Shot", "3.2.1 Kiểm chứng điểm neo Zero-Shot (Z0) và phân tích tách biệt miền tiềm ẩn"),
         ("3.2.3.1 Tổng hợp kiểm định thống kê", "3.2.3.1 Kiểm định hoán vị phân cụm, đối chứng B6/M1 và phạm vi nguyên mẫu M2–M3"),
         ("3.3.1 Phân tích các trường hợp lỗi điển hình", "3.3.1 Phân tích trực quan 200 mẫu lỗi theo khung phân loại 7 lớp (E1–E7)"),
@@ -1233,15 +1233,15 @@ def build_final_thesis_report(
         _set_cell_text(r_new.cells[0], term_k, bold=True, size_pt=12.0)
         _set_cell_text(r_new.cells[1], term_v, bold=False, size_pt=12.0)
 
-    # Update DANH MỤC BẢNG BIỂU (List of Tables) cleanly
-    p_lst_hdr = _find_paragraph_by_prefix(doc, "DANH MỤC BẢNG BIỂU")
+    # Update DANH MỤC BẢNG BIỂU (List of Tables) cleanly (skip MỤC LỤC entry)
+    p_lst_hdr = _find_paragraph_by_prefix(doc, "DANH MỤC BẢNG BIỂU", start_idx=70)
     lst_start = next(i for i, p in enumerate(doc.paragraphs) if p._p is p_lst_hdr._p)
     p_lst_b01 = _find_paragraph_by_prefix(doc, "Bảng 0.1:", start_idx=lst_start)
     p_lst_b01._p.getparent().remove(p_lst_b01._p)
     p_b26_toc = _find_paragraph_by_prefix(doc, "Bảng 2.6:", start_idx=lst_start)
     _replace_paragraph_runs(
         p_b26_toc,
-        [("Bảng 2.6:", True, False), (" Đánh giá điểm neo Zero-Shot (Z0) và cơ sở lựa chọn mô hình nền tảng SmolVLM-500M-Base", False, False)],
+        [("Bảng 2.6:", True, False), (" Đánh giá điểm neo Zero-Shot (Z0) trên NEW_validation và cơ sở lựa chọn SmolVLM-500M-Base", False, False)],
         size_pt=13.0,
         space_after_pt=2,
     )
@@ -1262,14 +1262,14 @@ def build_final_thesis_report(
     p_b33_toc = _find_paragraph_by_prefix(doc, "Bảng 3.3:", start_idx=lst_start)
     _replace_paragraph_runs(
         p_b33_toc,
-        [("Bảng 3.3:", True, False), (" Tổng hợp kết quả định lượng Z0, B1–B6 và M1 trên tập phát triển NEW_validation (EvalAI + LOO, Cluster 95% CI)", False, False)],
+        [("Bảng 3.3:", True, False), (" Tổng hợp kết quả định lượng Z0, B1–B6 và M1 trên tập phát triển NEW_validation (EvalAI + LOO, Cluster 95% CI, seed = 42)", False, False)],
         size_pt=13.0,
         space_after_pt=2,
     )
     p_b34_toc = _find_paragraph_by_prefix(doc, "Bảng 3.4:", start_idx=lst_start)
     _replace_paragraph_runs(
         p_b34_toc,
-        [("Bảng 3.4:", True, False), (" Tổng hợp kết quả đánh giá chính thức trên tập kiểm thử độc lập NEW_test (EvalAI + LOO, Cluster 95% CI)", False, False)],
+        [("Bảng 3.4:", True, False), (" Tổng hợp kết quả đánh giá chính thức trên tập kiểm thử độc lập NEW_test (EvalAI + LOO, Cluster 95% CI, %) — Ghi chú: đơn vị %", False, False)],
         size_pt=13.0,
         space_after_pt=2,
     )
@@ -1283,7 +1283,7 @@ def build_final_thesis_report(
     p_b36_toc = _find_paragraph_by_prefix(doc, "Bảng 3.6:", start_idx=lst_start)
     _replace_paragraph_runs(
         p_b36_toc,
-        [("Bảng 3.6:", True, False), (" Kiểm định hoán vị ghép cặp theo cụm hai phía (5 000 hoán vị) và thống kê Thắng/Hòa/Thua trên NEW_test", False, False)],
+        [("Bảng 3.6:", True, False), (" Kết quả kiểm định hoán vị ghép cặp theo cụm hai phía (5 000 hoán vị) và thống kê Thắng/Hòa/Thua trên NEW_test", False, False)],
         size_pt=13.0,
         space_after_pt=2,
     )
@@ -1297,32 +1297,49 @@ def build_final_thesis_report(
     p_b38_toc = _find_paragraph_by_prefix(doc, "Bảng 3.8:", start_idx=lst_start)
     _replace_paragraph_runs(
         p_b38_toc,
-        [("Bảng 3.8:", True, False), (" Ma trận đánh giá hiệu quả học ít mẫu (Few-Shot Learning Curve 1%–100% TextVQA) trên tập NEW_test", False, False)],
+        [("Bảng 3.8:", True, False), (" Ma trận đánh giá hiệu quả học ít mẫu (Few-Shot Learning Curve 1%–100% TextVQA) trên tập NEW_test (EvalAI + LOO, Cluster p)", False, False)],
         size_pt=13.0,
         space_after_pt=2,
     )
     p_b39_toc = _insert_paragraph_after(
         p_b38_toc,
-        [("Bảng 3.9:", True, False), (" Phân tích hiệu năng chi tiết theo phân nhóm dữ liệu (Slice Diagnostics) trên tập NEW_test", False, False)],
+        [("Bảng 3.9:", True, False), (" Phân tích hiệu năng chi tiết theo phân nhóm dữ liệu (Slice Diagnostics) trên tập NEW_test (EvalAI + LOO)", False, False)],
         size_pt=13.0,
         space_after_pt=2,
     )
     _insert_paragraph_after(
         p_b39_toc,
-        [("Bảng 3.10:", True, False), (" Phân bố hoàn chỉnh 200/200 mẫu lỗi phân tầng của mô hình B4 theo khung 7 lớp (E1–E7) sau rà soát trực quan", False, False)],
+        [("Bảng 3.10:", True, False), (" Phân bố hoàn chỉnh 200/200 mẫu lỗi phân tầng của mô hình B4 theo khung 7 lớp (E1–E7) trên NEW_test (0 mẫu chưa gán)", False, False)],
         size_pt=13.0,
         space_after_pt=2,
     )
-    # Restore Bảng 0.0 / 0.1 neatly right under DANH MỤC BẢNG BIỂU
-    p_b00_lst = _insert_paragraph_after(
+    # Restore Bảng 0.0 neatly right under DANH MỤC BẢNG BIỂU (no orphaned Bảng 0.1)
+    _insert_paragraph_after(
         p_lst_hdr,
         [("Bảng 0.0:", True, False), (" Phân chia công việc và đóng góp của các thành viên (Nhóm 10)", False, False)],
         size_pt=13.0,
         space_after_pt=2,
     )
-    _insert_paragraph_after(
-        p_b00_lst,
-        [("Bảng 0.1:", True, False), (" Danh mục thuật ngữ", False, False)],
+
+    # Sync Hình 3.1, 3.2, 3.5, 3.8, 3.9 in DANH MỤC HÌNH VẼ & body
+    p_f31_toc = _find_paragraph_by_prefix(doc, "Hình 3.1:")
+    _replace_paragraph_runs(
+        p_f31_toc,
+        [("Hình 3.1:", True, False), (" Trực quan hóa UMAP 2D biểu diễn đặc trưng thị giác của SmolVLM-500M-Base đóng băng (Z0) trên 1 588 ảnh duy nhất (794 DocVQA vs 794 TextVQA), RKHS MMD = 0.9168, Proxy A-distance = 1.9824.", False, False)],
+        size_pt=13.0,
+        space_after_pt=2,
+    )
+    p_f32_toc = _find_paragraph_by_prefix(doc, "Hình 3.2:")
+    _replace_paragraph_runs(
+        p_f32_toc,
+        [("Hình 3.2:", True, False), (" Biểu đồ so sánh hiệu năng DocVQA ANLS, TextVQA VQA-Acc và Harmonic Mean của Z0, B1–B6 và M1 trên tập NEW_test.", False, False)],
+        size_pt=13.0,
+        space_after_pt=2,
+    )
+    p_f35_toc = _find_paragraph_by_prefix(doc, "Hình 3.5:")
+    _replace_paragraph_runs(
+        p_f35_toc,
+        [("Hình 3.5:", True, False), (" Động học hội tụ hàm mất mát huấn luyện (training loss) của các cấu hình B1–B6 và M1 trên SmolVLM-500M-Base.", False, False)],
         size_pt=13.0,
         space_after_pt=2,
     )
@@ -1330,13 +1347,34 @@ def build_final_thesis_report(
     p_f38_toc = _find_paragraph_by_prefix(doc, "Hình 3.8:")
     _replace_paragraph_runs(
         p_f38_toc,
-        [("Hình 3.8:", True, False), (" Phân bố hoàn chỉnh 200/200 mẫu lỗi phân tầng (E1–E7) của mô hình B4 trên tập NEW_test (0 mẫu chưa gán).", False, False)],
+        [("Hình 3.8:", True, False), (" Phân bố hoàn chỉnh khung phân loại lỗi 7 lớp (E1–E7) cho 200/200 mẫu lỗi phân tầng của mô hình B4 trên NEW_test.", False, False)],
         size_pt=13.0,
         space_after_pt=2,
     )
     _insert_paragraph_after(
         p_f38_toc,
-        [("Hình 3.9:", True, False), (" Minh họa trực quan các trường hợp lỗi điển hình đại diện cho 7 lớp (E1–E7) trên tập kiểm thử NEW_test.", False, False)],
+        [("Hình 3.9:", True, False), (" Minh họa trực quan các trường hợp lỗi điển hình trên tập kiểm thử độc lập NEW_test đại diện cho đầy đủ 7 nhóm nguyên nhân E1–E7 của mô hình B4.", False, False)],
+        size_pt=13.0,
+        space_after_pt=2,
+    )
+    p_f41_toc = _find_paragraph_by_prefix(doc, "Hình 4.1:")
+    _replace_paragraph_runs(
+        p_f41_toc,
+        [("Hình 4.1:", True, False), (" Giao diện suy luận đơn mô hình (Tab 1 — Interactive VQA), trạng thái kho Hugging Face Hub và danh sách 5 ảnh truy cập gần nhất trên CrossVQA Demo.", False, False)],
+        size_pt=13.0,
+        space_after_pt=2,
+    )
+    p_f44_toc = _find_paragraph_by_prefix(doc, "Hình 4.4:")
+    _replace_paragraph_runs(
+        p_f44_toc,
+        [("Hình 4.4:", True, False), (" Bảng điều khiển tổng hợp kết quả định lượng NEW_test và thư viện biểu đồ công bố (Tab 4 — Thesis Benchmark Dashboard).", False, False)],
+        size_pt=13.0,
+        space_after_pt=2,
+    )
+    p_f45_toc = _find_paragraph_by_prefix(doc, "Hình 4.5:")
+    _replace_paragraph_runs(
+        p_f45_toc,
+        [("Hình 4.5:", True, False), (" Giao diện tài liệu tương tác OpenAPI 3.1 / Swagger UI (/docs) của dịch vụ FastAPI REST API.", False, False)],
         size_pt=13.0,
         space_after_pt=2,
     )
@@ -1740,7 +1778,7 @@ def build_final_thesis_report(
     p_2322_h = _find_paragraph_by_prefix(doc, "2.3.2.2 Hàm mục tiêu kết hợp", start_idx=150)
     _replace_paragraph_preserve_bookmarks(
         p_2322_h,
-        [("2.3.2.2 Hàm mục tiêu định tuyến mềm M1 và nguyên mẫu căn chỉnh liên miền (M2)", False, False)],
+        [("2.3.2.2 Hàm mục tiêu định tuyến mềm M1 và hướng phát triển căn chỉnh liên miền (M2 — Future Work)", False, False)],
         size_pt=13.0,
     )
     for r in p_2322_h.runs:
@@ -1799,7 +1837,7 @@ def build_final_thesis_report(
     p_2323_h = _find_paragraph_by_prefix(doc, "2.3.2.3 Cầu nối miền giả lập", start_idx=150)
     _replace_paragraph_preserve_bookmarks(
         p_2323_h,
-        [("2.3.2.3 Nguyên mẫu cầu nối miền giả lập theo giáo trình (M3 — Chưa kiểm chứng GPU)", False, False)],
+        [("2.3.2.3 Hướng phát triển cầu nối miền giả lập theo giáo trình (M3 — Future Work)", False, False)],
         size_pt=13.0,
     )
     for r in p_2323_h.runs:
@@ -2362,10 +2400,10 @@ def build_final_thesis_report(
                 "Hướng kiểm tra cân bằng ngân sách tiếp nối ngoài phạm vi chạy GPU hiện tại.",
             ],
             [
-                "Tầng 3: Nguyên mẫu mã nguồn (Chưa kiểm chứng GPU quy mô lớn)",
+                "Tầng 3: Hướng phát triển tương lai (Future Work — Nguyên mẫu mã nguồn)",
                 "M2 (MK-MMD / InfoNCE + Alignment Rank 64), M3 (Curriculum 3D), Given-OCR (--include_ocr)",
-                "Đã cài đặt trong TRAIN/src/ & pass 29/29 kiểm thử đơn vị CPU; dừng mở rộng đồng thời M2/M3 theo phản biện hướng dẫn.",
-                "Đóng góp kỹ thuật ở mức nguyên mẫu tái lập; không khẳng định kết quả GPU cho M2/M3.",
+                "Đã cài đặt trong TRAIN/src/ & pass 29/29 kiểm thử đơn vị CPU; dừng mở rộng đồng thời để ưu tiên B6/M1, chuyển thành hướng nghiên cứu tương lai (Future Work).",
+                "Đóng góp kỹ thuật ở mức nguyên mẫu tái lập cho hướng phát triển tiếp theo; không khẳng định kết quả GPU cho M2/M3.",
             ],
         ],
         col_widths_inches=[1.40, 1.50, 2.00, 1.50],
@@ -2437,6 +2475,38 @@ def build_final_thesis_report(
     )
 
     p_3233_pareto = _find_paragraph_by_prefix(doc, "Phân tích biên Pareto hai miền:")
+    # Sync body captions for Hình 3.1, Hình 3.2, Hình 3.5 & prose reference
+    p_f31_body = _find_paragraph_by_prefix(doc, "Hình 3.1:", start_idx=250)
+    _replace_paragraph_runs(
+        p_f31_body,
+        [("Hình 3.1:", True, False), (" Trực quan hóa UMAP 2D biểu diễn đặc trưng thị giác của SmolVLM-500M-Base đóng băng (Z0) trên 1 588 ảnh duy nhất (794 DocVQA vs 794 TextVQA), RKHS MMD = 0.9168, Proxy A-distance = 1.9824.", False, True)],
+        size_pt=12.5,
+        align=WD_ALIGN_PARAGRAPH.CENTER,
+        space_after_pt=6,
+    )
+    p_f32_body = _find_paragraph_by_prefix(doc, "Hình 3.2:", start_idx=250)
+    _replace_paragraph_runs(
+        p_f32_body,
+        [("Hình 3.2:", True, False), (" Biểu đồ so sánh hiệu năng DocVQA ANLS, TextVQA VQA-Acc và Harmonic Mean của Z0, B1–B6 và M1 trên tập NEW_test.", False, True)],
+        size_pt=12.5,
+        align=WD_ALIGN_PARAGRAPH.CENTER,
+        space_after_pt=6,
+    )
+    p_f35_prose = _find_paragraph_by_prefix(doc, "Hình 3.5 trực quan hóa đường cong", start_idx=250)
+    _replace_paragraph_runs(
+        p_f35_prose,
+        [("Hình 3.5 trực quan hóa đường cong suy giảm hàm mất mát huấn luyện (training loss) của B1–B6 và M1, trong khi Hình 3.6 định vị các mô hình trên mặt phẳng đánh đổi hai miền DocVQA ANLS vs. TextVQA Official Accuracy trên NEW_test.", False, False)],
+        size_pt=13.0,
+        space_after_pt=6,
+    )
+    p_f35_body = _find_paragraph_by_prefix(doc, "Hình 3.5:", start_idx=250)
+    _replace_paragraph_runs(
+        p_f35_body,
+        [("Hình 3.5:", True, False), (" Động học hội tụ hàm mất mát huấn luyện (training loss) của các cấu hình B1–B6 và M1 trên SmolVLM-500M-Base.", False, True)],
+        size_pt=12.5,
+        align=WD_ALIGN_PARAGRAPH.CENTER,
+        space_after_pt=6,
+    )
     _replace_paragraph_runs(
         p_3233_pareto,
         [
