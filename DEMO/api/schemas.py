@@ -38,9 +38,10 @@ class ModelInfo(BaseModel):
     key: str
     display_name: str
     group: str
-    adapter_type: Literal["none", "peft_lora"]
+    adapter_type: Literal["none", "peft_lora", "dual_lora"]
     few_shot_pct: int
     family: Optional[str] = None
+    routing_mode: Literal["soft", "hard"] = "soft"
     description: str
     test_metrics: Dict[str, float] = Field(default_factory=dict)
     is_cached: bool
@@ -65,6 +66,7 @@ class PredictResponse(BaseModel):
     device: str
     dtype: str
     live_metrics: Optional[Dict[str, float]] = None
+    router_weights: Optional[Dict[str, Any]] = None
     error: Optional[str] = None
 
 

@@ -26,7 +26,7 @@ import yaml
 
 DEFAULT_ACTIVE_MODELS = ("smolvlm_500m",)
 DEFAULT_EXCLUDE_NAMESPACES = ("ebs64",)
-EXP_ORDER = ["Z0", "B1", "B2", "B3", "B4", "B5", "B6", "B6_soft", "M1", "M1_hard", "M2", "M3"]
+EXP_ORDER = ["Z0", "B1", "B2", "B3", "B3_2ep", "B4", "B5", "B6", "B6_soft", "M1", "M1_hard", "M2", "M3"]
 EXP_RANK = {exp: idx for idx, exp in enumerate(EXP_ORDER)}
 
 FOLDER_TO_EXP = {
@@ -109,6 +109,8 @@ def _parse_run_identity(rel_dir: Path, card: Dict[str, Any]) -> Dict[str, Any]:
     few_shot_pct = int(data_cfg.get("few_shot_pct", few_shot_pct))
     if train_cfg.get("checkpoint_namespace"):
         namespace = str(train_cfg["checkpoint_namespace"])
+    if namespace == "ebs64_v2_b3_2ep" and exp == "B3":
+        exp = "B3_2ep"
 
     elapsed_sec = train_cfg.get("elapsed_sec")
     return {

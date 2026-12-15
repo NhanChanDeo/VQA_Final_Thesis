@@ -58,6 +58,7 @@ def _result_to_schema(res: InferenceResult) -> PredictResponse:
         device=res.device,
         dtype=res.dtype,
         live_metrics=res.live_metrics,
+        router_weights=res.router_weights,
         error=res.error,
     )
 
@@ -124,6 +125,7 @@ def build_router() -> APIRouter:
                 adapter_type=s.adapter_type,
                 few_shot_pct=s.few_shot_pct,
                 family=s.family,
+                routing_mode=s.routing_mode,
                 description=s.description,
                 test_metrics=s.test_metrics,
                 is_cached=engine.registry.is_cached(s.key),

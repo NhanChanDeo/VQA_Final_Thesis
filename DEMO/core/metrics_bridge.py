@@ -209,7 +209,7 @@ FIGURE_CAPTIONS = {
     "fig_few_shot_learning_curve.png": "Few-Shot Target Scaling Curve (B1 vs B4 across 1%–100% TextVQA)",
     "fig_subgroup_breakdown.png": "Subgroup Slice Breakdown (OCR Density & Question Type)",
     "fig_training_dynamics.png": "Training Loss & Validation Convergence Dynamics",
-    "fig_error_taxonomy_B4.png": "B4 Error Taxonomy Preview (E1–E7)",
+    "fig_error_taxonomy_B4.png": "B4 Error Taxonomy — 200/200 Visually Verified (E1–E7)",
 }
 
 
@@ -230,7 +230,9 @@ def extract_benchmark_tables(summary: Dict[str, Any]) -> Tuple[str, List[List[An
     def _fmt_ci(block: Dict[str, Any]) -> str:
         if not block:
             return "—"
-        return f"{block['mean']*100:.2f} [{block['ci_low']*100:.2f}, {block['ci_high']*100:.2f}]"
+        lo = block.get("cluster_ci_low", block["ci_low"])
+        hi = block.get("cluster_ci_high", block["ci_high"])
+        return f"{block['mean']*100:.2f} [{lo*100:.2f}, {hi*100:.2f}]"
 
     def _fmt_delta(block: Dict[str, Any]) -> str:
         if not block:

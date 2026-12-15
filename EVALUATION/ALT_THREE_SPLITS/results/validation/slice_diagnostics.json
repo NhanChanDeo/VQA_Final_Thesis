@@ -585,6 +585,151 @@
         }
       }
     },
+    "B3_2ep": {
+      "source_namespace": "ebs64_v2_b3_2ep",
+      "docvqa": {
+        "question_prefix": {
+          "how_many_much": {
+            "n": 118,
+            "mean": 0.70455
+          },
+          "what": {
+            "n": 2045,
+            "mean": 0.713046
+          },
+          "other": {
+            "n": 438,
+            "mean": 0.68173
+          },
+          "where": {
+            "n": 40,
+            "mean": 0.641121
+          },
+          "who": {
+            "n": 360,
+            "mean": 0.716728
+          },
+          "when": {
+            "n": 134,
+            "mean": 0.843933
+          },
+          "boolean": {
+            "n": 6,
+            "mean": 0.666667
+          }
+        },
+        "answer_type": {
+          "short_1_2_words": {
+            "n": 1295,
+            "mean": 0.746039
+          },
+          "numeric": {
+            "n": 741,
+            "mean": 0.672748
+          },
+          "long_3plus_words": {
+            "n": 1097,
+            "mean": 0.702863
+          },
+          "boolean": {
+            "n": 8,
+            "mean": 0.625
+          }
+        },
+        "ocr_density": {
+          "dense_gt100": {
+            "n": 2265,
+            "mean": 0.697115
+          },
+          "medium_16_100": {
+            "n": 857,
+            "mean": 0.752284
+          },
+          "sparse_1_15": {
+            "n": 19,
+            "mean": 0.894411
+          }
+        }
+      },
+      "textvqa": {
+        "question_prefix": {
+          "what": {
+            "n": 2213,
+            "mean": 0.552056
+          },
+          "other": {
+            "n": 174,
+            "mean": 0.62931
+          },
+          "boolean": {
+            "n": 176,
+            "mean": 0.884659
+          },
+          "who": {
+            "n": 134,
+            "mean": 0.595522
+          },
+          "how_many_much": {
+            "n": 102,
+            "mean": 0.526471
+          },
+          "where": {
+            "n": 39,
+            "mean": 0.615385
+          },
+          "when": {
+            "n": 22,
+            "mean": 0.754545
+          }
+        },
+        "answer_type": {
+          "short_1_2_words": {
+            "n": 1920,
+            "mean": 0.551042
+          },
+          "long_3plus_words": {
+            "n": 325,
+            "mean": 0.504
+          },
+          "numeric": {
+            "n": 440,
+            "mean": 0.645909
+          },
+          "boolean": {
+            "n": 175,
+            "mean": 0.885714
+          }
+        },
+        "ocr_density": {
+          "sparse_1_15": {
+            "n": 2041,
+            "mean": 0.580794
+          },
+          "medium_16_100": {
+            "n": 750,
+            "mean": 0.595333
+          },
+          "zero_ocr": {
+            "n": 69,
+            "mean": 0.421739
+          }
+        },
+        "annotator_consensus": {
+          "medium_5_7": {
+            "n": 846,
+            "mean": 0.53357
+          },
+          "high_8_10": {
+            "n": 1591,
+            "mean": 0.661659
+          },
+          "low_le_4": {
+            "n": 423,
+            "mean": 0.370922
+          }
+        }
+      }
+    },
     "B4": {
       "source_namespace": "ebs64_v2",
       "docvqa": {

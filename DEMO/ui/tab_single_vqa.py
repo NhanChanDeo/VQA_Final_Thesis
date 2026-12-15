@@ -152,6 +152,16 @@ def build_single_vqa_tab(
                 f"VQA-Accuracy **{res.live_metrics['vqa_accuracy']:.2f}%**"
             )
 
+        router_line = ""
+        if res.router_weights:
+            rw = res.router_weights
+            router_line = (
+                f"\n- **Dual-LoRA Visual Router (`{rw.get('mode', 'soft')}`):** "
+                f"`w_doc = {rw.get('w_doc', 0.0):.4f}` | `w_scene = {rw.get('w_scene', 0.0):.4f}`"
+            )
+            if "soft_w_doc" in rw and rw.get("mode") == "hard":
+                router_line += f" *(raw soft probs: [{rw['soft_w_doc']:.4f}, {rw['soft_w_scene']:.4f}])*"
+
         load_line = (
             f"\n- **One-Time Download / Model Load:** `{res.load_ms:.1f} ms` *(cached for subsequent runs)*"
             if res.load_ms >= 50.0
@@ -163,7 +173,7 @@ def build_single_vqa_tab(
             f"- **Inference Latency:** `{res.latency_ms:.1f} ms` ({res.tokens_generated} tokens @ `{res.tokens_per_sec:.2f} tok/s`)"
             f"{load_line}\n"
             f"- **Device / Dtype:** `{res.device}` (`{res.dtype}`) | **Input Size:** `{res.image_size[0]}x{res.image_size[1]}` px"
-            f"{metrics_line}"
+            f"{router_line}{metrics_line}"
         )
         status = engine.get_hub_status(refresh=False)
         banner_html = format_hub_status_html(status, engine.status_summary())

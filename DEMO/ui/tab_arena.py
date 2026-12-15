@@ -11,9 +11,10 @@ from DEMO.core.engine import CrossVQAEngine
 from .theme import format_hub_status_html, parse_ground_truths
 
 PRESETS = {
-    "Core Transfer & Forgetting (Z0, B1, B2, B4, B3)": ["Z0", "B1", "B2", "B4", "B3"],
-    "Full Thesis Matrix (Z0, B1–B5)": ["Z0", "B1", "B2", "B3", "B4", "B5"],
-    "Sequential vs Specialist (B1, B2, B4, B5)": ["B1", "B2", "B4", "B5"],
+    "Core Transfer & Proposed (Z0, B1, B2, B4, B6, M1)": ["Z0", "B1", "B2", "B4", "B6", "M1"],
+    "Full Thesis Matrix (Z0, B1–B6, B3_2ep, M1)": ["Z0", "B1", "B2", "B3", "B3_2ep", "B4", "B5", "B6", "M1"],
+    "Dual-LoRA Routing Ablation (B6, B6_soft, M1, M1_hard)": ["B6", "B6_soft", "M1", "M1_hard"],
+    "Joint Budget Audit (B1, B2, B3, B3_2ep, M1)": ["B1", "B2", "B3", "B3_2ep", "M1"],
 }
 
 
@@ -47,12 +48,12 @@ def build_arena_tab(
             preset_radio = gr.Radio(
                 label="Comparison Preset",
                 choices=list(PRESETS.keys()),
-                value="Core Transfer & Forgetting (Z0, B1, B2, B4, B3)",
+                value="Core Transfer & Proposed (Z0, B1, B2, B4, B6, M1)",
             )
             selected_models = gr.CheckboxGroup(
                 label="Selected Checkpoints",
                 choices=main_keys,
-                value=PRESETS["Core Transfer & Forgetting (Z0, B1, B2, B4, B3)"],
+                value=PRESETS["Core Transfer & Proposed (Z0, B1, B2, B4, B6, M1)"],
             )
             max_tok = gr.Slider(label="Max New Tokens", minimum=8, maximum=64, step=4, value=32)
             arena_btn = gr.Button("Run Side-by-Side Comparison", variant="primary")
@@ -68,7 +69,7 @@ def build_arena_tab(
             arena_summary_md = gr.Markdown("Run a comparison to inspect predictions and transfer/forgetting behavior.")
 
     def _apply_preset(preset_name: str) -> List[str]:
-        return PRESETS.get(preset_name, ["Z0", "B1", "B2", "B4", "B3"])
+        return PRESETS.get(preset_name, ["Z0", "B1", "B2", "B4", "B6", "M1"])
 
     preset_radio.change(fn=_apply_preset, inputs=[preset_radio], outputs=[selected_models])
 
@@ -104,6 +105,9 @@ def build_arena_tab(
         for r in results:
             by_key[r.model_key] = r
             role = r.display_name.split("—", 1)[-1].strip() if "—" in r.display_name else r.display_name
+            if r.router_weights and not r.error:
+                rw = r.router_weights
+                role = f"{role} [w={rw['w_doc']:.2f}/{rw['w_scene']:.2f}]"
             anls_str = f"{r.live_metrics['anls']:.2f}" if r.live_metrics else "—"
             acc_str = f"{r.live_metrics['vqa_accuracy']:.2f}" if r.live_metrics else "—"
             status_str = "OK" if not r.error else f"Error: {r.error}"

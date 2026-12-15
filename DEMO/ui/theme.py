@@ -82,7 +82,8 @@ def format_hub_status_html(status: HubRepoStatus, engine_summary: Optional[Dict[
         )
         runtime_bits.append(f"Longest Edge: <code>{int(engine_summary.get('longest_edge', 1536))}</code>")
         cached = engine_summary.get("cached_adapters") or []
-        runtime_bits.append(f"Cached Adapters: <code>{len(cached)}/13</code>")
+        total_adapters = int(engine_summary.get("total_adapters") or max(len(cached), 13))
+        runtime_bits.append(f"Cached Adapters: <code>{len(cached)}/{total_adapters}</code>")
 
     runtime_line = " &nbsp;|&nbsp; ".join(runtime_bits)
     return (
@@ -109,11 +110,16 @@ def format_model_card_md(spec: ModelSpec, is_cached: bool) -> str:
     hm = metrics.get("harmonic_mean", "—")
     cache_label = "Cached locally" if is_cached else "Lazy download from HF Hub on first run"
     subpath_str = f"`{spec.hf_subpath}`" if spec.hf_subpath else "`None (Base Backbone)`"
+    arch_str = (
+        f" · **Routing Mode:** `{spec.routing_mode}` (`Dual-LoRA`)"
+        if spec.adapter_type == "dual_lora"
+        else ""
+    )
     return (
         f"### `{spec.key}` — {spec.display_name}\n"
         f"{spec.description}\n\n"
         f"- **Held-Out `NEW_test`:** DocVQA ANLS **{doc_anls}%** | TextVQA Acc **{txt_acc}%** | HM **{hm}%**\n"
-        f"- **Checkpoint Subpath:** {subpath_str} · **Cache Status:** {cache_label}"
+        f"- **Checkpoint Subpath:** {subpath_str} · **Cache Status:** {cache_label}{arch_str}"
     )
 
 

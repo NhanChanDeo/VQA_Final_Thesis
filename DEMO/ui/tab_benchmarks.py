@@ -32,7 +32,7 @@ def build_benchmarks_tab(engine: CrossVQAEngine) -> None:
     )
     gr.Markdown(gap_md)
 
-    gr.Markdown("### Held-Out `NEW_test` Main Experiment Matrix (`Z0`, `B1–B5`)")
+    gr.Markdown("### Held-Out `NEW_test` Main Experiment Matrix (`Z0`, `B1–B6`, `B3_2ep`, `M1` — 95% Cluster CI)")
     gr.Dataframe(
         value=main_rows,
         headers=[

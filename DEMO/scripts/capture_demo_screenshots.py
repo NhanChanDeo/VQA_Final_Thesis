@@ -113,7 +113,7 @@ def capture_all_screenshots(
         tab2.get_by_label("Question").fill(question)
         tab2.get_by_label("Optional Ground-Truth Answers (separate with '|')").fill(ground_truths)
         tab2.get_by_role("button", name="Run Side-by-Side Comparison").click()
-        tab2.get_by_text("Completed 5 runs").wait_for(state="visible", timeout=180000)
+        tab2.get_by_text("Completed 6 runs").wait_for(state="visible", timeout=240000)
         time.sleep(0.8)
 
         p_tab2 = out_dir / "tab2_arena.png"

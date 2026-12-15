@@ -55,6 +55,16 @@
       "run_dir": "TRAIN\\ALT_THREE_SPLITS\\runs\\smolvlm_500m\\ebs64_v2\\B3_joint\\seed_42"
     },
     {
+      "exp": "B3_2ep",
+      "few_shot_pct": 100,
+      "resolved_spec": "B3_2ep",
+      "alias_applied": false,
+      "source_namespace": "ebs64_v2_b3_2ep",
+      "used_fallback": false,
+      "status": "loaded",
+      "run_dir": "TRAIN\\ALT_THREE_SPLITS\\runs\\smolvlm_500m\\ebs64_v2_b3_2ep\\B3_joint\\seed_42"
+    },
+    {
       "exp": "B4",
       "few_shot_pct": 100,
       "resolved_spec": "B4",
@@ -482,6 +492,79 @@
         "cluster_p_value": 0.0002,
         "n_clusters": 421,
         "fr_point": 0.039815
+      }
+    },
+    {
+      "label": "B3_2ep",
+      "exp": "B3_2ep",
+      "resolved_spec": "B3_2ep",
+      "alias_applied": false,
+      "source_namespace": "ebs64_v2_b3_2ep",
+      "used_fallback": false,
+      "few_shot_pct": 100,
+      "run_dir": "TRAIN\\ALT_THREE_SPLITS\\runs\\smolvlm_500m\\ebs64_v2_b3_2ep\\B3_joint\\seed_42",
+      "docvqa_anls": {
+        "mean": 0.713361,
+        "ci_low": 0.699513,
+        "ci_high": 0.72788,
+        "half_width": 0.014184,
+        "n": 3141,
+        "cluster_ci_low": 0.686988,
+        "cluster_ci_high": 0.738397,
+        "cluster_half_width": 0.025705,
+        "n_clusters": 421,
+        "mean_cluster_size": 7.4608
+      },
+      "docvqa_vqa_accuracy": {
+        "mean": 0.257846,
+        "ci_low": 0.249531,
+        "ci_high": 0.266035,
+        "half_width": 0.008252,
+        "n": 3141
+      },
+      "textvqa_anls": {
+        "mean": 0.738538,
+        "ci_low": 0.723283,
+        "ci_high": 0.753105,
+        "half_width": 0.014911,
+        "n": 2860
+      },
+      "textvqa_vqa_accuracy": {
+        "mean": 0.580769,
+        "ci_low": 0.56402,
+        "ci_high": 0.598462,
+        "half_width": 0.017221,
+        "n": 2860,
+        "cluster_ci_low": 0.561753,
+        "cluster_ci_high": 0.598427,
+        "cluster_half_width": 0.018337,
+        "n_clusters": 1775,
+        "mean_cluster_size": 1.6113
+      },
+      "harmonic_mean": 0.640273,
+      "tg_vs_b1": {
+        "delta": 0.042343,
+        "p_value": 0.0002,
+        "sample_p_value": 0.0002,
+        "n": 2860,
+        "wins_a": 324,
+        "ties": 2335,
+        "wins_b": 201,
+        "cluster_p_value": 0.0002,
+        "n_clusters": 1775,
+        "tg_point": 0.042342
+      },
+      "fr_vs_b2": {
+        "delta": -0.05488,
+        "p_value": 0.0002,
+        "sample_p_value": 0.0002,
+        "n": 3141,
+        "wins_a": 311,
+        "ties": 2230,
+        "wins_b": 600,
+        "cluster_p_value": 0.0002,
+        "n_clusters": 421,
+        "fr_point": -0.05488
       }
     },
     {

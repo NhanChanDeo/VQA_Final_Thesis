@@ -1,17 +1,18 @@
 # CrossVQA Demo — System Architecture
 
-> **Implemented Scope (Phase 1 + Phase 2):** Interactive **Gradio UI** (`DEMO/app.py`) + **FastAPI REST API** (`DEMO/serve_api.py`, `DEMO/api/`) backed by a single shared `HuggingFaceTB/SmolVLM-500M-Base` backbone and 13 hot-swappable PEFT LoRA adapters (`Z0`, `B1–B5`, Few-Shot `B1`/`B4` at `1%–25%`) served from `gamusa/crossvqa-checkpoints` (`alt_three_splits/ebs64_v2/smolvlm_500m`).  
-> **Excluded:** `M1`, `M2`, and `M3` (Dual-LoRA / VisualSoftDomainRouter / MMD alignment) are scrapped from the current thesis scope.
+> **Implemented Scope (Locked-In `Z0, B1–B6, B3_2ep, M1`):** Interactive **Gradio UI** (`DEMO/app.py`) + **FastAPI REST API** (`DEMO/serve_api.py`, `DEMO/api/`) backed by `HuggingFaceTB/SmolVLM-500M-Base` and **19 registered configurations** (`11` main: `Z0`, `B1–B5`, `B3_2ep`, `B6`, `B6_soft`, `M1`, `M1_hard` + `8` few-shot `B1`/`B4` `1%–25%`) served from `gamusa/crossvqa-checkpoints` (`alt_three_splits/{ebs64_v2,ebs64_v2_b3_2ep}/smolvlm_500m`).  
+> **Future Work (`Trains/Eval` Unverified Prototypes):** `M2` (RBF MMD / InfoNCE projector alignment), `M3` (Curriculum homography), and `Track B` (`Given-OCR`) remain unverified prototypes in `TRAIN/src/` and are excluded from live DEMO deployment.
 
 ---
 
 ## 1. Design Goals & Key Decisions
 
-1. **Single-Backbone PEFT Adapter Hot-Swapping:**
-   - All 13 trained checkpoints are standard PEFT LoRA adapters (`~36.58 MB` each on Hugging Face Hub) sharing the frozen `HuggingFaceTB/SmolVLM-500M-Base` backbone.
-   - `CrossVQAEngine` (`DEMO/core/engine.py`) loads the base model **once** (~1 GB in `bfloat16`/`float16` on CUDA, ~2 GB in `float32` on CPU) and dynamically attaches/activates LoRA weights via `PeftModel.from_pretrained` / `load_adapter` / `set_adapter`.
-   - `Z0` (frozen zero-shot) uses `disable_adapter()` so no duplicate backbone copy is ever instantiated.
-   - A `threading.Lock()` guards adapter switching and `generate()` across both Gradio and FastAPI (`run_in_threadpool`) requests.
+1. **Single-Backbone PEFT Adapter Hot-Swapping & Isolated Dual-LoRA Inference:**
+   - All `14` standard LoRA checkpoints (`B1–B5`, `B3_2ep`, Few-Shot `B1`/`B4` `1%–25%`, `~36.58 MB` each on HF Hub) share one frozen `HuggingFaceTB/SmolVLM-500M-Base` PEFT backbone (`_base_model`), hot-swapping adapters dynamically via `PeftModel.from_pretrained` / `load_adapter` / `set_adapter`.
+   - `Z0` (frozen zero-shot) uses `disable_adapter()` so no duplicate PEFT backbone is needed for zero-shot evaluation.
+   - All `4` Dual-LoRA configurations (`B6`, `B6_soft`, `M1`, `M1_hard`; `~33.72 MB` per bundle containing `adapter_doc.safetensors`, `adapter_scene.safetensors`, and `router.pt`) run live via `DualLoRAModel` (`TRAIN/src/adapters.py`) wrapped around an isolated lazy `_dual_backbone` (preventing in-place PEFT mutations on `_base_model` from interfering with `DualLoRALinear` projections).
+   - Paired variants share cached bundles (`cache_key="B6"` for `B6`/`B6_soft`; `cache_key="M1"` for `M1`/`M1_hard`), toggle `hard_routing` (`argmax` vs. `Softmax(z/tau)`), and surface live `[w_doc, w_scene]` router probabilities in Gradio UI and REST JSON responses.
+   - A `threading.Lock()` guards adapter switching, Dual-LoRA loading, and `generate()` across both Gradio and FastAPI (`run_in_threadpool`) requests.
 2. **Runtime Repository Privacy & Credential Status Checker:**
    - `gamusa/crossvqa-checkpoints` may transition between `private` and `public` visibility.
    - `check_checkpoint_repo_status()` (`DEMO/core/registry.py`) runs an unauthenticated `repo_info(..., token=False)` probe followed by `whoami` / authenticated `repo_info` verification:
@@ -93,14 +94,14 @@ DEMO/
 ├── serve_api.py                    # FastAPI / Uvicorn entrypoint (REST-only or `--mount-gradio`)
 │
 ├── configs/
-│   └── models_registry.yaml        # Declarative catalog of Z0, B1-B5, and Few-Shot B1/B4 (1%-25%)
+│   └── models_registry.yaml        # Declarative catalog of 19 models (Z0, B1-B6, B3_2ep, M1, Few-Shot)
 │
 ├── core/
 │   ├── settings.py                 # Relative root resolution, .env reader, CPU/CUDA dtype selection
-│   ├── registry.py                 # Hub privacy/token checker + lazy 36.58 MB adapter caching
+│   ├── registry.py                 # Hub privacy/token checker + lazy PEFT & Dual-LoRA adapter caching
 │   ├── preprocessor.py             # Track A prompt & image preparation
-│   ├── engine.py                   # Single-backbone PEFT hot-swap inference engine
-│   └── metrics_bridge.py           # ANLS / VQA-Acc scorer & benchmark/example manifest loader
+│   ├── engine.py                   # Single-backbone PEFT + Dual-LoRA (VisualSoftDomainRouter) engine
+│   └── metrics_bridge.py           # EvalAI/LOO VQA-Acc + ANLS scorer & Cluster-CI benchmark loader
 │
 ├── ui/
 │   ├── theme.py                    # Soft theme, CSS, Hub banner renderer, & 5-image MRU helpers
@@ -140,8 +141,8 @@ DEMO/
 | :--- | :--- | :--- |
 | `GET /health` | Optional `?refresh_hub=true` | `HealthResponse` (device, dtype, loaded/cached adapters, `hub_status`) |
 | `GET /v1/hub-status` | Optional `?refresh=true` | `HubStatusResponse` (`OK` / `WARNING` / `ERROR`, visibility, without exposing `HF_TOKEN`) |
-| `GET /v1/models` | Optional `?group=main\|few_shot` | `ModelListResponse` (14 models + cached status + held-out `test` metrics) |
-| `POST /v1/preload` | JSON `{"model_keys": ["B4"]}` | Preloads backbone + specified adapters (`503` on `HubAccessError`) |
-| `POST /v1/predict` | Multipart (`image`, `question`, `model_key`, `max_new_tokens`, `ground_truths`) | `PredictResponse` (`answer`, `latency_ms`, `load_ms`, `tokens_per_sec`, `live_metrics`) |
-| `POST /v1/compare` | Multipart (`image`, `question`, `model_keys`, `max_new_tokens`, `ground_truths`) | `CompareResponse` (sequential results across shared backbone, isolating per-model errors) |
+| `GET /v1/models` | Optional `?group=main\|few_shot` | `ModelListResponse` (19 models + cached status + held-out `test` metrics) |
+| `POST /v1/preload` | JSON `{"model_keys": ["B4", "M1"]}` | Preloads backbone + specified adapters/Dual-LoRA bundles (`503` on `HubAccessError`) |
+| `POST /v1/predict` | Multipart (`image`, `question`, `model_key`, `max_new_tokens`, `ground_truths`) | `PredictResponse` (`answer`, `latency_ms`, `load_ms`, `tokens_per_sec`, `router_weights`, `live_metrics`) |
+| `POST /v1/compare` | Multipart (`image`, `question`, `model_keys`, `max_new_tokens`, `ground_truths`) | `CompareResponse` (sequential results including `[w_doc, w_scene]` router weights, isolating per-model errors) |
 | `GET /v1/benchmark` | — | `BenchmarkResponse` (`zero_shot_domain_gap` & `evaluation` from `CROSSVQA_RESULTS_TO_DATE.json`) |

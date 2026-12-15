@@ -26,6 +26,7 @@ EXP_FOLDER_MAP: Dict[str, str] = {
     "B1": "B1_target_only",
     "B2": "B2_source_only",
     "B3": "B3_joint",
+    "B3_2ep": "B3_joint",
     "B4": "B4_seq_doc2text",
     "B5": "B5_seq_text2doc",
     "B6": "B6_ind_dual_hard",
@@ -48,6 +49,8 @@ def resolve_run_dir(
     """Resolves canonical run artifact directory matching TRAIN/ALT_THREE_SPLITS/scripts/_common.py."""
     if exp == "Z0":
         return runs_root / model / "Z0"
+    if exp == "B3_2ep":
+        return runs_root / model / "ebs64_v2_b3_2ep" / "B3_joint" / f"seed_{int(seed)}"
     exp_dir = EXP_FOLDER_MAP.get(exp, exp)
     ns = namespace.strip().strip("/")
     base = runs_root / model / ns if ns else runs_root / model
@@ -115,19 +118,23 @@ def resolve_run_with_fallback(
         rel_cand = runs_root / model / Path(effective_spec)
         candidates.append((effective_spec.split("/", 1)[0], rel_cand, True))
 
-    for idx, ns in enumerate(ns_chain):
-        is_fb = idx > 0
-        if effective_spec in EXP_FOLDER_MAP:
-            cand = resolve_run_dir(runs_root, model, ns, effective_spec, seed, few_shot_pct=few_shot_pct)
-            candidates.append((ns or "default", cand, is_fb))
-        else:
-            ns_base = runs_root / model / ns if ns else runs_root / model
-            if int(few_shot_pct) < 100:
-                candidates.append(
-                    (ns or "default", ns_base / "few_shot" / f"{effective_spec}_pct_{int(few_shot_pct):02d}" / f"seed_{int(seed)}", is_fb)
-                )
-            candidates.append((ns or "default", ns_base / effective_spec / f"seed_{int(seed)}", is_fb))
-            candidates.append((ns or "default", ns_base / effective_spec, is_fb))
+    if effective_spec == "B3_2ep":
+        cand = resolve_run_dir(runs_root, model, "ebs64_v2_b3_2ep", "B3_2ep", seed, few_shot_pct=few_shot_pct)
+        candidates.append(("ebs64_v2_b3_2ep", cand, False))
+    else:
+        for idx, ns in enumerate(ns_chain):
+            is_fb = idx > 0
+            if effective_spec in EXP_FOLDER_MAP:
+                cand = resolve_run_dir(runs_root, model, ns, effective_spec, seed, few_shot_pct=few_shot_pct)
+                candidates.append((ns or "default", cand, is_fb))
+            else:
+                ns_base = runs_root / model / ns if ns else runs_root / model
+                if int(few_shot_pct) < 100:
+                    candidates.append(
+                        (ns or "default", ns_base / "few_shot" / f"{effective_spec}_pct_{int(few_shot_pct):02d}" / f"seed_{int(seed)}", is_fb)
+                    )
+                candidates.append((ns or "default", ns_base / effective_spec / f"seed_{int(seed)}", is_fb))
+                candidates.append((ns or "default", ns_base / effective_spec, is_fb))
 
     for ns_label, cand_dir, is_fb in candidates:
         if cand_dir.exists() and all((cand_dir / fname).exists() for fname in req):

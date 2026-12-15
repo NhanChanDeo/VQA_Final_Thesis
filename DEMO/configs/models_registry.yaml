@@ -1,6 +1,7 @@
 # CrossVQA DEMO Model Registry (Relative Paths & Hugging Face Hub)
-# Scope: Phase 1 Gradio MVP on primary backbone HuggingFaceTB/SmolVLM-500M-Base
-# Note: M1, M2, and M3 (Dual-LoRA) are out of scope for the current thesis.
+# Scope: Unified Gradio + FastAPI Demo on HuggingFaceTB/SmolVLM-500M-Base
+# Locked Models: Z0, B1–B6 (B6, B6_soft), B3_2ep, M1 (M1, M1_hard), and Few-Shot B1/B4 (1%–25%)
+# Future Work (Excluded from Live Serving): M2, M3, Given-OCR
 
 backbone:
   key: "smolvlm_500m"
@@ -60,16 +61,28 @@ models:
       harmonic_mean: 50.10
 
   B3:
-    display_name: "B3 — Joint Multi-Domain (50/50 Interleaved)"
+    display_name: "B3 — Joint Multi-Domain (1 Epoch, 1,105 steps)"
     group: "main"
     adapter_type: "peft_lora"
     hf_subpath: "alt_three_splits/ebs64_v2/smolvlm_500m/B3_joint/seed_42/best"
     few_shot_pct: 100
-    description: "Balanced interleaved DocVQA + TextVQA LoRA mitigating sequential forgetting."
+    description: "Step-matched 1-epoch balanced interleaved DocVQA + TextVQA LoRA."
     test_metrics:
       docvqa_anls: 63.25
       textvqa_acc: 52.84
       harmonic_mean: 57.58
+
+  B3_2ep:
+    display_name: "B3 (2-Epoch) — Joint Upper Bound (2,212 steps)"
+    group: "main"
+    adapter_type: "peft_lora"
+    hf_subpath: "alt_three_splits/ebs64_v2_b3_2ep/smolvlm_500m/B3_joint/seed_42/best"
+    few_shot_pct: 100
+    description: "Exposure-matched 2-epoch full-data Joint LoRA upper bound requiring simultaneous 100% access to both domains."
+    test_metrics:
+      docvqa_anls: 71.73
+      textvqa_acc: 59.18
+      harmonic_mean: 64.85
 
   B4:
     display_name: "B4 — Sequential Transfer (Doc -> Text)"
@@ -89,11 +102,65 @@ models:
     adapter_type: "peft_lora"
     hf_subpath: "alt_three_splits/ebs64_v2/smolvlm_500m/B5_seq_text2doc/seed_42/best"
     few_shot_pct: 100
-    description: "Best DocVQA score (+3.67% reverse transfer vs B2), demonstrating directional transfer asymmetry."
+    description: "Best single-LoRA DocVQA score (+3.67% reverse transfer vs B2), demonstrating directional transfer asymmetry."
     test_metrics:
       docvqa_anls: 71.36
       textvqa_acc: 48.14
       harmonic_mean: 57.49
+
+  B6:
+    display_name: "B6 — Independent Dual-LoRA + Hard Router"
+    group: "main"
+    adapter_type: "dual_lora"
+    routing_mode: "hard"
+    hf_subpath: "alt_three_splits/ebs64_v2/smolvlm_500m/B6_ind_dual_hard/seed_42/best"
+    few_shot_pct: 100
+    description: "Independent B2 (DocVQA) + B1 (TextVQA) branches gated by a trained 0/1 visual hard router (no cross-domain transfer)."
+    test_metrics:
+      docvqa_anls: 63.55
+      textvqa_acc: 52.90
+      harmonic_mean: 57.74
+
+  B6_soft:
+    display_name: "B6 (Soft Eval) — Independent Dual-LoRA (Soft Routing)"
+    group: "main"
+    adapter_type: "dual_lora"
+    routing_mode: "soft"
+    cache_key: "B6"
+    hf_subpath: "alt_three_splits/ebs64_v2/smolvlm_500m/B6_ind_dual_hard/seed_42/best"
+    few_shot_pct: 100
+    description: "Inference-only soft-routing evaluation of B6 independent Dual-LoRA branches."
+    test_metrics:
+      docvqa_anls: 63.69
+      textvqa_acc: 52.86
+      harmonic_mean: 57.77
+
+  M1:
+    display_name: "M1 — Dual-LoRA + Soft Router (Proposed)"
+    group: "main"
+    adapter_type: "dual_lora"
+    routing_mode: "soft"
+    hf_subpath: "alt_three_splits/ebs64_v2/smolvlm_500m/M1_dual_lora/seed_42/best"
+    few_shot_pct: 100
+    description: "#1 Continual / Modular method: warm-started frozen B2 A_doc + Stage-2 A_scene with 1:4 Anchor replay and visual soft router."
+    test_metrics:
+      docvqa_anls: 66.50
+      textvqa_acc: 56.43
+      harmonic_mean: 61.05
+
+  M1_hard:
+    display_name: "M1 (Hard Ablation) — Dual-LoRA (Hard Routing)"
+    group: "main"
+    adapter_type: "dual_lora"
+    routing_mode: "hard"
+    cache_key: "M1"
+    hf_subpath: "alt_three_splits/ebs64_v2/smolvlm_500m/M1_dual_lora/seed_42/best"
+    few_shot_pct: 100
+    description: "Hard-routing inference ablation on M1 Dual-LoRA weights proving +3.04% DocVQA retention from soft routing."
+    test_metrics:
+      docvqa_anls: 63.47
+      textvqa_acc: 56.30
+      harmonic_mean: 59.67
 
   B1_pct_01:
     display_name: "B1 (1% TextVQA — 328 queries)"

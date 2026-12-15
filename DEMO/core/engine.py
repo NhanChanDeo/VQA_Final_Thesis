@@ -36,6 +36,7 @@ class InferenceResult:
     dtype: str
     load_ms: float = 0.0
     live_metrics: Optional[Dict[str, float]] = None
+    router_weights: Optional[Dict[str, Any]] = None
     error: Optional[str] = None
 
 
@@ -68,6 +69,7 @@ class CrossVQAEngine:
         registry: Optional[CheckpointRegistry] = None,
         backbone_loader: Optional[Callable[[str, int, str, Any], tuple[Any, Any]]] = None,
         peft_loader: Optional[Callable[[Any, Path, str], Any]] = None,
+        dual_lora_loader: Optional[Callable[[Any, Path, str, str], Any]] = None,
     ) -> None:
         self.settings = settings or DemoSettings.from_env()
         self.registry = registry or CheckpointRegistry(
@@ -77,11 +79,15 @@ class CrossVQAEngine:
         )
         self._backbone_loader = backbone_loader
         self._peft_loader = peft_loader
+        self._dual_lora_loader = dual_lora_loader
         self._infer_lock = threading.Lock()
 
         self._processor: Any = None
         self._base_model: Any = None
         self._peft_model: Any = None
+        self._dual_backbone: Any = None
+        self._dual_model: Any = None
+        self._dual_loaded_cache_key: Optional[str] = None
         self._loaded_adapters: set[str] = set()
         self._active_model_key: Optional[str] = None
         self._dtype = resolve_torch_dtype(self.settings.device)
@@ -197,6 +203,76 @@ class CrossVQAEngine:
             self._peft_model.load_adapter(str(adapter_dir), adapter_name=model_key, is_trainable=False)
         self._loaded_adapters.add(model_key)
 
+    def _mount_dual_lora_adapter(
+        self,
+        model_key: str,
+        adapter_dir: Path,
+        routing_mode: str,
+        cache_key: str,
+        progress_callback: Optional[Callable[[float, str], None]] = None,
+    ) -> None:
+        if self._dual_lora_loader is not None:
+            self._dual_model = self._dual_lora_loader(self._dual_backbone or self._base_model, adapter_dir, routing_mode, model_key)
+            if hasattr(self._dual_model, "set_routing_mode"):
+                self._dual_model.set_routing_mode(routing_mode)
+            self._dual_loaded_cache_key = cache_key
+            self._loaded_adapters.add(model_key)
+            return
+
+        import importlib.util
+        import json
+
+        try:
+            from TRAIN.src.adapters import CrossVQADualAdapterModel
+        except Exception:
+            adapters_p = self.settings.project_root / "TRAIN" / "src" / "adapters.py"
+            spec_mod = importlib.util.spec_from_file_location("_crossvqa_adapters", adapters_p)
+            assert spec_mod is not None and spec_mod.loader is not None
+            mod = importlib.util.module_from_spec(spec_mod)
+            spec_mod.loader.exec_module(mod)
+            CrossVQADualAdapterModel = mod.CrossVQADualAdapterModel
+
+        if self._dual_backbone is None:
+            loader = self._backbone_loader or self._default_load_backbone
+            try:
+                dual_bb, _ = loader(
+                    self.registry.backbone.repo_id,
+                    self.longest_edge,
+                    self.settings.device,
+                    self._dtype,
+                    progress_callback,
+                )
+            except TypeError:
+                dual_bb, _ = loader(
+                    self.registry.backbone.repo_id,
+                    self.longest_edge,
+                    self.settings.device,
+                    self._dtype,
+                )
+            self._dual_backbone = dual_bb
+
+        cfg = json.loads((adapter_dir / "crossvqa_adapter_config.json").read_text(encoding="utf-8"))
+        if self._dual_model is None:
+            self._dual_model = CrossVQADualAdapterModel(
+                backbone=self._dual_backbone,
+                target_modules=cfg.get("target_modules"),
+                lora_r=int(cfg.get("lora_r", 16)),
+                lora_alpha=int(cfg.get("lora_alpha", 32)),
+                lora_dropout=float(cfg.get("lora_dropout", 0.05)),
+                router_in_dim=cfg.get("router_in_dim"),
+                router_hidden_dim=int(cfg.get("router_hidden_dim", 256)),
+                tau=float(cfg.get("tau", 1.0)),
+                align_adapter_rank=int(cfg.get("align_adapter_rank", 0)),
+                projector_module_name=cfg.get("projector_name"),
+            )
+            self._dual_model.eval()
+        if self._dual_loaded_cache_key != cache_key:
+            self._dual_model.load_pretrained(str(adapter_dir), strict_router=True)
+            self._dual_model.eval()
+            self._dual_loaded_cache_key = cache_key
+        self._dual_model.set_routing_mode(routing_mode)
+        self._loaded_adapters.add(model_key)
+
     def warmup(
         self,
         model_keys: Optional[Sequence[str]] = None,
@@ -213,8 +289,17 @@ class CrossVQAEngine:
                     )
                     if adapter_dir is not None:
                         if progress_callback:
-                            progress_callback(0.85, f"Mounting PEFT adapter '{key}'...")
-                        self._mount_peft_adapter(key, adapter_dir)
+                            progress_callback(0.85, f"Mounting adapter '{key}'...")
+                        if spec.adapter_type == "dual_lora":
+                            self._mount_dual_lora_adapter(
+                                key,
+                                adapter_dir,
+                                spec.routing_mode,
+                                spec.cache_key or spec.key,
+                                progress_callback=progress_callback,
+                            )
+                        else:
+                            self._mount_peft_adapter(key, adapter_dir)
             if progress_callback:
                 progress_callback(1.0, "Backbone & adapters ready.")
 
@@ -234,6 +319,33 @@ class CrossVQAEngine:
                     yield self._peft_model
             else:
                 yield self._base_model
+            return
+
+        if spec.adapter_type == "dual_lora":
+            cache_key = spec.cache_key or spec.key
+            if self._dual_model is not None and self._dual_loaded_cache_key == cache_key:
+                if hasattr(self._dual_model, "set_routing_mode"):
+                    self._dual_model.set_routing_mode(spec.routing_mode)
+                self._loaded_adapters.add(model_key)
+                self._active_model_key = model_key
+                yield self._dual_model
+                return
+            adapter_dir = self.registry.resolve_adapter_dir(
+                model_key,
+                progress_callback=progress_callback,
+            )
+            assert adapter_dir is not None
+            if progress_callback:
+                progress_callback(0.80, f"Mounting Dual-LoRA adapter '{model_key}' ({spec.routing_mode})...")
+            self._mount_dual_lora_adapter(
+                model_key,
+                adapter_dir,
+                spec.routing_mode,
+                cache_key,
+                progress_callback=progress_callback,
+            )
+            self._active_model_key = model_key
+            yield self._dual_model
             return
 
         if model_key in self._loaded_adapters:
@@ -299,6 +411,23 @@ class CrossVQAEngine:
                 )
             elapsed_ms = (time.perf_counter() - t_infer_start) * 1000.0
 
+        router_weights: Optional[Dict[str, Any]] = None
+        last_routing = getattr(active_model, "last_routing_outputs", None)
+        if spec.adapter_type == "dual_lora" and isinstance(last_routing, dict):
+            app_w = last_routing.get("applied_weights")
+            soft_w = last_routing.get("gate_weights")
+            if isinstance(app_w, torch.Tensor) and app_w.numel() >= 2:
+                app_vals = app_w[0].detach().float().cpu().tolist()
+                router_weights = {
+                    "mode": spec.routing_mode,
+                    "w_doc": round(float(app_vals[0]), 4),
+                    "w_scene": round(float(app_vals[1]), 4),
+                }
+                if isinstance(soft_w, torch.Tensor) and soft_w.numel() >= 2:
+                    soft_vals = soft_w[0].detach().float().cpu().tolist()
+                    router_weights["soft_w_doc"] = round(float(soft_vals[0]), 4)
+                    router_weights["soft_w_scene"] = round(float(soft_vals[1]), 4)
+
         input_len = int(model_inputs["input_ids"].shape[1])
         gen_tokens = generated_ids[:, input_len:]
         num_tokens = int(gen_tokens.shape[1]) if gen_tokens.dim() == 2 else 0
@@ -322,6 +451,7 @@ class CrossVQAEngine:
             dtype=str(self._dtype).replace("torch.", ""),
             load_ms=round(load_ms, 1),
             live_metrics=score_prediction(answer, ground_truths),
+            router_weights=router_weights,
         )
 
     def predict(
@@ -391,6 +521,10 @@ class CrossVQAEngine:
         return results
 
     def status_summary(self) -> Dict[str, Any]:
+        cached = [
+            k for k, m in self.registry.models.items() if m.adapter_type != "none" and self.registry.is_cached(k)
+        ]
+        total_adapters = sum(1 for m in self.registry.models.values() if m.adapter_type != "none")
         return {
             "backbone_repo_id": self.registry.backbone.repo_id,
             "backbone_loaded": self._base_model is not None,
@@ -399,8 +533,7 @@ class CrossVQAEngine:
             "dtype": str(self._dtype).replace("torch.", ""),
             "longest_edge": self.longest_edge,
             "loaded_adapters": sorted(self._loaded_adapters),
-            "cached_adapters": [
-                k for k, m in self.registry.models.items() if m.adapter_type != "none" and self.registry.is_cached(k)
-            ],
+            "cached_adapters": cached,
+            "total_adapters": total_adapters,
             "active_model_key": self._active_model_key,
         }

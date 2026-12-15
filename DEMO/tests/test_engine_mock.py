@@ -197,3 +197,65 @@ def test_single_backbone_peft_hotswap_and_compare_isolation(tmp_path: Path):
     assert cmp_results[0].error is None and cmp_results[0].answer == "tok_101"
     assert cmp_results[1].error is None and cmp_results[1].answer == "tok_102"
     assert cmp_results[2].error is not None and 'Unable to fetch file. Reason:"' in cmp_results[2].error
+
+
+class _FakeDualLoRAWrapper:
+    def __init__(self, initial_key: str, routing_mode: str) -> None:
+        self.active_key = initial_key
+        self.routing_mode = routing_mode
+        self.mode_calls = []
+        self.last_routing_outputs = {}
+
+    def set_routing_mode(self, mode: str) -> None:
+        self.routing_mode = mode
+        self.mode_calls.append(mode)
+
+    def generate(self, input_ids, max_new_tokens=32, do_sample=False, use_cache=True, **kwargs):
+        soft_w = torch.tensor([[0.15, 0.85]], dtype=torch.float32)
+        app_w = torch.tensor([[0.0, 1.0]], dtype=torch.float32) if self.routing_mode == "hard" else soft_w
+        self.last_routing_outputs = {"gate_weights": soft_w, "applied_weights": app_w}
+        tok = 301 if self.routing_mode == "soft" else 302
+        out_tok = torch.tensor([[tok]], dtype=torch.long)
+        return torch.cat([input_ids, out_tok], dim=1)
+
+
+def test_dual_lora_routing_cache_and_weights(tmp_path: Path):
+    settings = DemoSettings.from_env(project_root=PROJECT_ROOT, device_override="cpu")
+    fake_api = SimpleNamespace(
+        repo_info=lambda *a, **kw: (_ for _ in ()).throw(Exception("401 private")),
+        whoami=lambda *a, **kw: (_ for _ in ()).throw(Exception("401")),
+    )
+    reg = CheckpointRegistry(settings.config_path, PROJECT_ROOT, hf_token=None, api=fake_api)
+    reg.cache_dir = tmp_path / "cache"
+
+    m1_dir = reg.cache_dir / "M1"
+    m1_dir.mkdir(parents=True)
+    (m1_dir / "crossvqa_adapter_config.json").write_text("{}", encoding="utf-8")
+    (m1_dir / "dual_lora_weights.safetensors").write_bytes(b"stub")
+
+    # Shared cache_key lets M1_hard reuse M1 weights without duplicate download
+    assert reg.is_cached("M1") is True
+    assert reg.is_cached("M1_hard") is True
+
+    dual_loads = []
+
+    def _fake_dual_loader(base, adir, mode, key):
+        dual_loads.append((adir, mode, key))
+        return _FakeDualLoRAWrapper(key, mode)
+
+    engine = CrossVQAEngine(
+        settings=settings,
+        registry=reg,
+        backbone_loader=lambda *a: (_FakeBackbone(), _FakeProcessor()),
+        dual_lora_loader=_fake_dual_loader,
+    )
+    img = Image.new("RGB", (32, 32), color=(40, 50, 60))
+
+    r_m1 = engine.predict(img, "What brand?", model_key="M1")
+    assert r_m1.answer == "tok_301"
+    assert r_m1.router_weights == {"mode": "soft", "w_doc": 0.15, "w_scene": 0.85, "soft_w_doc": 0.15, "soft_w_scene": 0.85}
+
+    r_m1h = engine.predict(img, "What brand?", model_key="M1_hard")
+    assert r_m1h.answer == "tok_302"
+    assert r_m1h.router_weights == {"mode": "hard", "w_doc": 0.0, "w_scene": 1.0, "soft_w_doc": 0.15, "soft_w_scene": 0.85}
+    assert len(dual_loads) == 1

@@ -40,7 +40,7 @@ from _eval_common import (  # noqa: E402
 )
 from TRAIN.src.metrics import compute_anls, compute_forgetting_rate, compute_transfer_gain, compute_vqa_accuracy  # noqa: E402
 
-DEFAULT_EXPS = ["Z0", "B1", "B2", "B3", "B4", "B5", "B6", "B6_soft", "M1", "M1_hard", "M2", "M3"]
+DEFAULT_EXPS = ["Z0", "B1", "B2", "B3", "B3_2ep", "B4", "B5", "B6", "B6_soft", "M1", "M1_hard", "M2", "M3"]
 
 
 def load_jsonl_scores(jsonl_path: Path) -> Tuple[List[str], np.ndarray, np.ndarray]:

@@ -43,7 +43,7 @@ from _eval_common import (  # noqa: E402
     resolve_run_with_fallback,
 )
 
-DEFAULT_EXPS = ["Z0", "B1", "B2", "B3", "B4", "B5", "B6", "B6_soft", "M1", "M1_hard", "M2", "M3"]
+DEFAULT_EXPS = ["Z0", "B1", "B2", "B3", "B3_2ep", "B4", "B5", "B6", "B6_soft", "M1", "M1_hard", "M2", "M3"]
 
 QUESTION_PREFIXES = ("what", "how_many_much", "who", "where", "when", "boolean", "other")
 ANSWER_TYPES = ("numeric", "boolean", "short_1_2_words", "long_3plus_words")
@@ -195,7 +195,7 @@ def render_slice_markdown(report: Dict[str, Any]) -> str:
 
 def plot_subgroup_breakdown(report: Dict[str, Any], out_path: Path) -> None:
     runs = report["runs"]
-    focus_exps = [e for e in ("Z0", "B1", "B2", "B3", "B4", "B5", "M1", "M2", "M3") if e in runs]
+    focus_exps = [e for e in ("Z0", "B1", "B2", "B3", "B3_2ep", "B4", "B5", "B6", "M1", "M2", "M3") if e in runs]
     if not focus_exps:
         return
 
@@ -204,9 +204,11 @@ def plot_subgroup_breakdown(report: Dict[str, Any], out_path: Path) -> None:
         "B1": "#0072B2",
         "B2": "#E69F00",
         "B3": "#CC79A7",
+        "B3_2ep": "#AA4499",
         "B4": "#009E73",
         "B5": "#D55E00",
-        "M1": "#56B4E9",
+        "B6": "#332288",
+        "M1": "#117733",
         "M2": "#F0E442",
         "M3": "#000000",
     }

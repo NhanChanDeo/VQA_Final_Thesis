@@ -67,8 +67,9 @@ def build_few_shot_tab(
                 wrap=True,
             )
             fs_note = gr.Markdown(
-                "On `NEW_test`, `B4` leads `B1` in Harmonic Mean across every budget (`+47.26%` at `1%` down to `+9.32%` at `100%`) "
-                "because DocVQA initialization preserves `53.8%–58.9%` document capability while adapting to scene text."
+                "On `NEW_test`, `B4` leads `B1` in Harmonic Mean across every budget (`+47.37%` at `1%` down to `+9.26%` at `100%`) "
+                "because DocVQA initialization preserves `53.8%–58.9%` document capability while adapting to scene text (though TextVQA "
+                "target accuracy stays flat-to-negative at `1%–25%`, refuting H4)."
             )
 
     @gpu_wrap

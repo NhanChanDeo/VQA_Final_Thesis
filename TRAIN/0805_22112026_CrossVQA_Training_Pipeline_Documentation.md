@@ -3,7 +3,8 @@
 > **Document Type:** End-to-End Training & Evaluation Pipeline Specification  
 > **Directory Scope:** `TRAIN/src/`, `TRAIN/ALT_THREE_SPLITS/`, and `EVALUATION/ALT_THREE_SPLITS/`  
 > **Locked Canonical Datasets:** `gamusa/docvqa-canonical@three-splits` & `gamusa/textvqa-canonical@three-splits`  
-> **Revision Note (2026-11-27):** Synced hardware profiles with live `ebs64` configs, documented the `collator.py` EOS-safe padding fix (`attention_mask == 0`), added Phase C/D `test` evaluation & statistical scripts, and defined the **2-Week Active Scope (`Option A`: `Z0, B1–B4, Few-Shot`, with `M1–M3` retained as Implemented Architectural Prototype / Future Work)**.
+> **Final Locked-In Status (2026-12-15):** All **11 main runs** (`Z0`, `B1–B5` in `ebs64_v2`, `B3_2ep` in `ebs64_v2_b3_2ep`, plus Dual-LoRA `B6`/`B6_soft` and `M1`/`M1_hard` in `ebs64_v2`) and **8 few-shot runs** (`B1`/`B4` at `1%–25%`) have completed training, `NEW_validation`, and held-out `NEW_test` evaluation (synced to `gamusa/crossvqa-checkpoints`, `172` files). **Future Work (Unverified GPU Prototypes):** `M2` (`losses.py` RBF MMD / InfoNCE), `M3` (`augmentations.py` Curriculum Homography), and `Track B` (`--include_ocr` / `Given-OCR`) remain unit-tested prototypes only and are **dropped from current thesis GPU runs**.  
+> **Historical Revision Note (2026-11-27):** Original architecture notes below established `ebs64_v2`, the `collator.py` EOS-safe padding fix (`attention_mask == 0`), and the modular separation between executed baselines and prototype modules before `B5`, `B6`, `M1`, and `B3_2ep` were subsequently completed in Dec 2026.
 
 ---
 
@@ -43,7 +44,8 @@ TRAIN/
     │   ├── generate_few_shot_splits.py
     │   ├── run_z0_domain_gap.py
     │   ├── run_baseline.py
-    │   ├── run_crossvqa.py                  # Prototype M1-M3 runner (deferred in 2-week plan)
+    │   ├── run_crossvqa.py                  # Proposed M1 (LOCKED IN: B6/B6_soft & M1/M1_hard) + M2/M3 prototypes
+    │   ├── compile_results.py               # Aggregates run logs & metrics into runs/_compiled/
     │   ├── eval_test_checkpoints.py         # Held-out NEW_test evaluation across saved checkpoints
     │   └── build_training_notebooks.py
     ├── notebooks/                           # Colab GPU notebooks (00..05 + split 01_B1/01_B2)
@@ -118,23 +120,26 @@ EVALUATION/ALT_THREE_SPLITS/
 * **B3 (Joint Interleaved LoRA, 1 ep $\approx 70.8\text{k}$ samples):** Tests whether joint multi-domain training mitigates sequential forgetting ($\text{FR}_{\text{B3}} < \text{FR}_{\text{B4}}$) vs. single-domain negative transfer (**H5, Revised**).
 * **Few-Shot Scaling (`1%, 5%, 10%, 25%` on `B1, B4`):** Evaluates whether relative transfer gain ($\text{TG}$) peaks under data scarcity (**H4**).
 
-### 4.2 Implemented Architectural Prototype (`M1–M3` — Deferred in 2-Week Plan)
-The full Dual-LoRA + Feature Alignment + Curriculum Homography architecture remains implemented and tested (`test_pipeline_smoke.py`) in `TRAIN/src/{adapters,losses,augmentations}.py` and [`run_crossvqa.py`](ALT_THREE_SPLITS/scripts/run_crossvqa.py) as **Future Research / Architectural Extension**:
-* **M1 (`adapters.py`):** `DualLoRALinear` ($\mathcal{A}_{\text{doc}}, \mathcal{A}_{\text{scene}}$) + `VisualSoftDomainRouter` with frozen $\mathcal{A}_{\text{doc}}$ during Stage 2.
-* **M2 (`losses.py`):** Zero-initialized `ProjectorAlignmentAdapter` (`rank=64`) + `MultiKernelRBFMMDLoss` / `CrossDomainInfoNCELoss` with FIFO `FeatureQueue` (`size=256`).
-* **M3 (`augmentations.py`):** `CurriculumPseudoDomainTransform` (3D perspective homography, directional shadow, optical blur/JPEG severity ramp $0.2 \rightarrow 1.0$).
+### 4.2 Locked-In Dual-LoRA (`B6` / `M1`) vs. Future Work Prototypes (`M2` / `M3`)
+* **Completed & Locked In (`04_M1_M3_CrossVQA_Proposed.ipynb`, namespace `ebs64_v2`):**
+  * **`B6` / `B6_soft` (`adapters.py`):** Imports frozen `B2` ($A_{\text{doc}}$) + `B1` ($A_{\text{scene}}$) and trains only the `VisualSoftDomainRouter` (`200` micro-batches = `50` opt steps) to isolate independent-LoRA hard vs. soft routing without cross-domain co-adaptation.
+  * **`M1` / `M1_hard` (`adapters.py`):** Warm-starts frozen $A_{\text{doc}} \leftarrow B_2$, initializes $A_{\text{scene}} \leftarrow B_2$, and trains `A_scene` + label-smoothed `VisualSoftDomainRouter` (`gate_label_smoothing=0.08`, `[2.0, 0.5]`, `lambda_gate=0.05`) on the `1:4` `AnchorInterleavedDomainDataset` (`2` TextVQA epochs, `1,280` opt steps).
+* **Future Work / Implemented Prototypes Only (`test_pipeline_smoke.py` verified, 0 GPU runs):**
+  * **`M2` (`losses.py`):** Zero-initialized `ProjectorAlignmentAdapter` (`rank=64`) + `MultiKernelRBFMMDLoss` / `CrossDomainInfoNCELoss` with FIFO `FeatureQueue` (`size=256`).
+  * **`M3` (`augmentations.py`):** `CurriculumPseudoDomainTransform` (3D perspective homography, directional shadow, optical blur/JPEG severity ramp $0.2 \rightarrow 1.0$).
+  * **Track B (`Given-OCR`):** Prompt-injected oracle OCR conditioning (`--include_ocr`).
 
-### 4.3 Hypothesis Traceability & 2-Week Active Execution Scope
+### 4.3 Final Hypothesis & Experiment Traceability (`2026-12-15`)
 
-| Hypothesis | Active 2-Week Verification Artifact | Est. L4 Cost (`smolvlm_500m`, `seed=42`) | Disposition |
-| :---: | :--- | :---: | :---: |
-| **H1 (RQ1)** | `Z0` UMAP, RKHS MMD (`0.919`), Proxy $\mathcal{A}$-dist (`1.992` / `2.000`) | **0h** | **DONE** |
-| **H2 (RQ2)** | `B2` (DocVQA-only) vs. `Z0` and `B1` (TextVQA-only) | **~23.5h** | **ACTIVE (P0)** |
-| **H3 (RQ2, RQ3)** | `B4` (Sequential `Doc -> Text`) Forgetting Rate $\text{FR}$ vs. `B2` | **~10.5h** | **ACTIVE (P0)** |
-| **H4 (RQ2)** | Few-Shot `1%, 5%, 10%, 25%` learning curves (`B1` vs. `B4`) | **~13.4h** | **ACTIVE (P0)** |
-| **H5 (RQ3, Revised)** | `B3` (Joint 1 ep) forgetting & negative-transfer audit vs. `B4, B1, B2` | **~11.5h** | **ACTIVE (P0)** |
-| **Phase D (`test`)** | `eval_test_checkpoints.py` + `evaluate_statistical_suite.py` + `sample_error_taxonomy.py` | **~3.0h GPU + Offline CPU** | **ACTIVE (P0)** |
-| *Extensions* | `M1–M3`, `B5`, 3-seed sweeps (`123, 999`), `smolvlm_base`/`qwen2_vl_2b` fine-tuning, Track B OCR, `VALIDATION_AS_TEST` | **0h** | **CUT / FUTURE WORK** |
+| Hypothesis / Track | Verification Artifact (`smolvlm_500m`, `seed=42`) | Final Verdict |
+| :---: | :--- | :---: |
+| **H1 (RQ1)** | `Z0` UMAP, RKHS MMD (`0.9168`), Proxy $\mathcal{A}$-dist (`1.9824`), 5-fold Probe (`99.56%`) on `NEW_validation` | **LOCKED IN (Confirmed)** |
+| **H2 (RQ2)** | `B2` vs `Z0`, `B1`, `B4` (Stage-1 transfer vs domain gap) | **LOCKED IN (Done)** |
+| **H3 (RQ2, RQ3)** | `B4` (`Doc->Text`) vs `B5` (`Text->Doc`) vs `B2`/`B1` Forgetting Rate $\text{FR}$ | **LOCKED IN (Done)** |
+| **H4 (RQ2)** | Few-Shot `1%, 5%, 10%, 25%` (`B1` vs `B4`) on Official EvalAI + LOO `NEW_test` | **LOCKED IN (H4 Refuted)** |
+| **H5 (RQ3)** | `B3` (1 ep, `1,105` steps, `57.58%` HM), `B3_2ep` (2 ep, `2,212` steps, `64.85%` HM Upper Bound), `B6`/`B6_soft` (`57.74%`/`57.77%`), `M1`/`M1_hard` (`61.05%`/`59.67%` #1 Continual HM) | **LOCKED IN (Done)** |
+| **Phase D (`test`)** | `eval_test_checkpoints.py` + `evaluate_statistical_suite.py` (Cluster Bootstrap/Permutations) + `200/200` `E1–E7` Error Taxonomy | **LOCKED IN (Done)** |
+| **Future Work** | `M2` (MMD/InfoNCE), `M3` (Homography), `Given-OCR` (Track B), multi-seed (`123, 999`), `smolvlm_base`/`qwen2_vl_2b` fine-tuning | **PROTOTYPE / FUTURE WORK** |
 
 ---
 

@@ -78,8 +78,20 @@ def test_api_health_hub_status_and_models(tmp_path: Path):
         r_models = client.get("/v1/models?group=main")
         assert r_models.status_code == 200
         m = r_models.json()
-        assert m["count"] == 6
-        assert [x["key"] for x in m["models"]] == ["Z0", "B1", "B2", "B3", "B4", "B5"]
+        assert m["count"] == 11
+        assert [x["key"] for x in m["models"]] == [
+            "Z0",
+            "B1",
+            "B2",
+            "B3",
+            "B3_2ep",
+            "B4",
+            "B5",
+            "B6",
+            "B6_soft",
+            "M1",
+            "M1_hard",
+        ]
 
 
 def test_api_predict_compare_and_error_cases(tmp_path: Path):
@@ -108,11 +120,11 @@ def test_api_predict_compare_and_error_cases(tmp_path: Path):
         assert r_blocked.status_code == 503
         assert 'Unable to fetch file. Reason:"' in r_blocked.json()["detail"]
 
-        # Unknown model returns 404
+        # Unknown / Future-Work model returns 404
         r_unknown = client.post(
             "/v1/predict",
             files={"image": ("sample.png", png, "image/png")},
-            data={"question": "What color?", "model_key": "M1"},
+            data={"question": "What color?", "model_key": "M2"},
         )
         assert r_unknown.status_code == 404
 
@@ -145,8 +157,8 @@ def test_api_benchmark_and_hf_space_export(tmp_path: Path):
         r_bench = client.get("/v1/benchmark")
         assert r_bench.status_code == 200
         b = r_bench.json()
-        assert b["zero_shot_domain_gap"]["proxy_a_distance"] == pytest.approx(1.992429)
-        assert len(b["evaluation"]["test"]["main_results"]) == 6
+        assert b["zero_shot_domain_gap"]["proxy_a_distance"] == pytest.approx(1.982366)
+        assert len(b["evaluation"]["test"]["main_results"]) == 11
 
     from DEMO.deploy.export_hf_space import export_space_bundle
 

@@ -33,7 +33,7 @@ pinned: false
 
 # CrossVQA: Cross-Domain Knowledge Transfer Demo
 
-Interactive demonstration of **CrossVQA** (`HuggingFaceTB/SmolVLM-500M-Base` + PEFT LoRA adapters `Z0`, `B1–B5`, and Few-Shot `B1`/`B4` at `1%–25%`) served from `gamusa/crossvqa-checkpoints`.
+Interactive demonstration of **CrossVQA** (`HuggingFaceTB/SmolVLM-500M-Base` + PEFT LoRA & Dual-LoRA adapters `Z0`, `B1–B6`, `B3_2ep`, `M1`, and Few-Shot `B1`/`B4` at `1%–25%`) served from `gamusa/crossvqa-checkpoints`.
 
 - Set `HF_TOKEN` under **Space Settings -> Variables and secrets** while `gamusa/crossvqa-checkpoints` is private.
 - Once the checkpoint repository is public, the Space operates with or without `HF_TOKEN` (showing a warning banner if no token is configured).
@@ -57,6 +57,15 @@ def export_space_bundle(output_dir: Path, include_benchmarks: bool = True) -> Pa
                 output_dir / folder,
                 ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".pytest_cache"),
             )
+
+    # Bundle standalone Dual-LoRA adapter runtime without pulling training-only polars deps
+    adapters_src = _PROJECT_ROOT / "TRAIN" / "src" / "adapters.py"
+    if adapters_src.is_file():
+        train_dst = output_dir / "TRAIN" / "src"
+        train_dst.mkdir(parents=True, exist_ok=True)
+        (output_dir / "TRAIN" / "__init__.py").write_text("", encoding="utf-8")
+        (train_dst / "__init__.py").write_text("", encoding="utf-8")
+        shutil.copy2(adapters_src, train_dst / "adapters.py")
 
     # 2. Optional static verified benchmark tables & held-out test figures
     if include_benchmarks:

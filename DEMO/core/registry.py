@@ -25,10 +25,12 @@ class ModelSpec:
     key: str
     display_name: str
     group: str
-    adapter_type: Literal["none", "peft_lora"]
+    adapter_type: Literal["none", "peft_lora", "dual_lora"]
     hf_subpath: Optional[str]
     few_shot_pct: int = 100
     family: Optional[str] = None
+    routing_mode: Literal["soft", "hard"] = "soft"
+    cache_key: Optional[str] = None
     description: str = ""
     test_metrics: Dict[str, float] = field(default_factory=dict)
 
@@ -320,6 +322,19 @@ def _has_cached_peft_files(adapter_dir: Path) -> bool:
     )
 
 
+def _has_cached_dual_lora_files(adapter_dir: Path) -> bool:
+    return (
+        (adapter_dir / "dual_lora_weights.safetensors").is_file()
+        and (adapter_dir / "crossvqa_adapter_config.json").is_file()
+    )
+
+
+def _has_cached_adapter_files(adapter_dir: Path, adapter_type: str) -> bool:
+    if adapter_type == "dual_lora":
+        return _has_cached_dual_lora_files(adapter_dir)
+    return _has_cached_peft_files(adapter_dir)
+
+
 class CheckpointRegistry:
     """Loads DEMO/configs/models_registry.yaml and resolves cached/HF Hub adapters."""
 
@@ -368,6 +383,8 @@ class CheckpointRegistry:
                 hf_subpath=item.get("hf_subpath"),
                 few_shot_pct=int(item.get("few_shot_pct", 100)),
                 family=item.get("family"),
+                routing_mode=str(item.get("routing_mode", "soft")),
+                cache_key=item.get("cache_key"),
                 description=str(item.get("description", "")),
                 test_metrics=dict(item.get("test_metrics") or {}),
             )
@@ -383,11 +400,14 @@ class CheckpointRegistry:
             raise KeyError(f"Unknown model key '{model_key}'. Valid keys: {list(self.models.keys())}")
         return self.models[model_key]
 
+    def _adapter_cache_dir(self, spec: ModelSpec) -> Path:
+        return self.cache_dir / (spec.cache_key or spec.key)
+
     def is_cached(self, model_key: str) -> bool:
         spec = self.get_model(model_key)
         if spec.adapter_type == "none":
             return True
-        return _has_cached_peft_files(self.cache_dir / model_key)
+        return _has_cached_adapter_files(self._adapter_cache_dir(spec), spec.adapter_type)
 
     def refresh_hub_status(self, token_override: Optional[str] = None) -> HubRepoStatus:
         if token_override is not None:
@@ -410,8 +430,8 @@ class CheckpointRegistry:
         if spec.adapter_type == "none" or not spec.hf_subpath:
             return None
 
-        local_dir = self.cache_dir / model_key
-        if _has_cached_peft_files(local_dir):
+        local_dir = self._adapter_cache_dir(spec)
+        if _has_cached_adapter_files(local_dir, spec.adapter_type):
             if progress_callback:
                 progress_callback(0.75, f"Using locally cached adapter '{model_key}'.")
             return local_dir
@@ -454,7 +474,7 @@ class CheckpointRegistry:
             ) from exc
 
         src_dir = dl_root / prefix
-        if not _has_cached_peft_files(src_dir):
+        if not _has_cached_adapter_files(src_dir, spec.adapter_type):
             raise HubAccessError(
                 f'Unable to fetch file. Reason:"Checkpoint subpath \'{prefix}\' in \'{self.checkpoint_repo_id}\' is missing adapter files."'
             )

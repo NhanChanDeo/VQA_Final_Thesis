@@ -69,8 +69,13 @@ def test_models_registry_catalog_and_parity():
         "B1",
         "B2",
         "B3",
+        "B3_2ep",
         "B4",
         "B5",
+        "B6",
+        "B6_soft",
+        "M1",
+        "M1_hard",
         "B1_pct_01",
         "B1_pct_05",
         "B1_pct_10",
@@ -80,15 +85,22 @@ def test_models_registry_catalog_and_parity():
         "B4_pct_10",
         "B4_pct_25",
     }
-    for key in ("M1", "M2", "M3"):
+    for key in ("M2", "M3"):
         assert key not in reg.models
 
     results_data = json.loads((PROJECT_ROOT / "CROSSVQA_RESULTS_TO_DATE.json").read_text(encoding="utf-8"))
     hub_groups = set(results_data["hf_hub"]["groups"].keys())
     hub_prefix = results_data["hf_hub"]["subpath"].rstrip("/") + "/"
+    extra_b3_groups = set((results_data["hf_hub"].get("b3_2ep_groups") or {}).keys())
     for spec in reg.list_models():
         if spec.adapter_type == "none":
             assert spec.hf_subpath is None
+        elif spec.key == "B3_2ep":
+            assert spec.hf_subpath is not None
+            assert spec.hf_subpath.startswith("alt_three_splits/ebs64_v2_b3_2ep/smolvlm_500m/")
+            if extra_b3_groups:
+                rel_b3 = spec.hf_subpath[len("alt_three_splits/ebs64_v2_b3_2ep/smolvlm_500m/") :]
+                assert rel_b3 in extra_b3_groups
         else:
             assert spec.hf_subpath is not None
             assert spec.hf_subpath.startswith(hub_prefix)

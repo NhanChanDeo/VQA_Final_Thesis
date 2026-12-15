@@ -46,8 +46,8 @@ def create_app(
     app = FastAPI(
         title="CrossVQA Inference API",
         description=(
-            "REST inference service for CrossVQA (SmolVLM-500M-Base + hot-swappable PEFT LoRA adapters "
-            "Z0, B1–B5, and Few-Shot B1/B4)."
+            "REST inference service for CrossVQA (SmolVLM-500M-Base + PEFT LoRA & Dual-LoRA adapters "
+            "Z0, B1–B6, B3_2ep, M1, and Few-Shot B1/B4)."
         ),
         version="1.0.0",
         lifespan=lifespan,

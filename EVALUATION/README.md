@@ -1,8 +1,8 @@
 # CrossVQA — Phase D Offline Evaluation Suite (`EVALUATION/`)
 
-Offline, CPU-only statistical evaluation, subgroup slice analysis, thesis visualization, and `E1–E7` error taxonomy tooling for `ALT_THREE_SPLITS` experiments (`TRAIN/ALT_THREE_SPLITS/runs/`).
+Offline, CPU-only statistical evaluation (`EvalAIAnswerProcessor` + 10-way Leave-One-Out TextVQA Accuracy, Cluster Block Bootstrap $B=2,000$ & Cluster Sign-Flip Permutation $P=5,000$ by `ucsf_document_id`/`image_id`), subgroup slice analysis, thesis visualization, and `200/200` `E1–E7` error taxonomy tooling across **11 locked main runs (`Z0`, `B1–B6`, `B6_soft`, `B3_2ep`, `M1`, `M1_hard`)** and **8 few-shot runs (`B1`/`B4` at `1%–25%`)**.
 
-> **Note:** `EVALUATION/VALIDATION_AS_TEST/` was truncated from the thesis scope in favor of the leak-free pooled `ALT_THREE_SPLITS` partition (`gamusa/docvqa-canonical@three-splits` & `gamusa/textvqa-canonical@three-splits`).
+> **Scope Note:** `M2`, `M3`, `Given-OCR`, and `VALIDATION_AS_TEST/` remain outside current evaluation runs (`Future Work`). All primary benchmarks come from the leak-free `ALT_THREE_SPLITS` partition (`gamusa/docvqa-canonical@three-splits` & `gamusa/textvqa-canonical@three-splits`).
 
 ---
 
@@ -21,11 +21,12 @@ EVALUATION/
     ├── 01_Error_Taxonomy_Inspector.ipynb   # Interactive E1–E7 viewer/labeler (Colab + Local CPU compatible)
     ├── 02_Few_Shot_Comparison.ipynb        # Interactive 1%->100% B1 vs B4 scaling explorer (Colab + Local CPU)
     ├── results/
-    │   ├── validation/                     # Intermediate development diagnostics (Z0, B1–B5)
-    │   └── test/                           # Held-out NEW_test verdict tables (isolated from validation)
+    │   ├── validation/                     # Development diagnostics (Z0, B1–B6, B6_soft, B3_2ep, M1, M1_hard)
+    │   └── test/                           # Held-out NEW_test verdict tables + 200/200 E1-E7 error CSV/kit
+    │       └── error_review_kit/           # Blind HTML sheets (partner_1/2, all_200_review) & E1-E7 collage
     └── figures/
-        ├── validation/                     # Figures rendered on NEW_validation
-        └── test/                           # Final thesis figures rendered on NEW_test
+        ├── validation/                     # Figures rendered on NEW_validation (7 PNGs)
+        └── test/                           # Final thesis figures rendered on NEW_test (7 PNGs)
 ```
 
 **Split Isolation Rule:** Outputs from `--eval_split validation` and `--eval_split test` are strictly separated into `results/{eval_split}/` and `figures/{eval_split}/` so `validation` diagnostics never overwrite held-out `test` verdicts.
@@ -34,22 +35,23 @@ EVALUATION/
 
 ## 2. Reproducible Commands
 
-### A. Evaluate Completed `validation` Runs (`Z0`, `B1–B5`)
+### A. Evaluate Completed `validation` Runs (`Z0`, `B1–B6`, `B3_2ep`, `M1`)
 ```bash
 python EVALUATION/ALT_THREE_SPLITS/evaluate_statistical_suite.py --eval_split validation --namespace ebs64_v2
 python EVALUATION/ALT_THREE_SPLITS/slice_error_analysis.py --eval_split validation --namespace ebs64_v2
 python EVALUATION/ALT_THREE_SPLITS/generate_thesis_figures.py --eval_split validation --namespace ebs64_v2
-python EVALUATION/ALT_THREE_SPLITS/sample_error_taxonomy.py --eval_split validation --namespace ebs64_v2 --exps B4 B1 B2 B5
+python EVALUATION/ALT_THREE_SPLITS/sample_error_taxonomy.py --eval_split validation --namespace ebs64_v2 --exps B4 B1 B2 B5 B3_2ep M1
 python EVALUATION/ALT_THREE_SPLITS/summarize_error_taxonomy.py --csv EVALUATION/ALT_THREE_SPLITS/results/validation/error_taxonomy_200_B4.csv --use_suggested_preview
 ```
 
-### B. Evaluate Held-Out `test` Split (after `eval_test_checkpoints.py`)
+### B. Evaluate Held-Out `test` Split (includes automatic `--rescore_preds` Official EvalAI + LOO sync)
 ```bash
 python EVALUATION/ALT_THREE_SPLITS/evaluate_statistical_suite.py --eval_split test --namespace ebs64_v2
 python EVALUATION/ALT_THREE_SPLITS/slice_error_analysis.py --eval_split test --namespace ebs64_v2
 python EVALUATION/ALT_THREE_SPLITS/generate_thesis_figures.py --eval_split test --namespace ebs64_v2
-python EVALUATION/ALT_THREE_SPLITS/sample_error_taxonomy.py --eval_split test --namespace ebs64_v2 --exps B4 B1 B2 B5
+python EVALUATION/ALT_THREE_SPLITS/sample_error_taxonomy.py --eval_split test --namespace ebs64_v2 --exps B4 B1 B2 B5 B3_2ep M1
 ```
+*(By default `_eval_common.py` also includes `B3_2ep=ebs64_v2_b3_2ep/B3_joint/seed_42` alongside the 10 `ebs64_v2` main runs so all 11 models are analyzed consistently across tables, slices, and figures.)*
 
 ### C. Experiment Aliases, Fallbacks & Manual Sampling Controls
 - **Alias / Fallback resolution (`evaluate_statistical_suite.py`, `slice_error_analysis.py`):**

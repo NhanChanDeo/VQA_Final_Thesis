@@ -1,6 +1,8 @@
 # CrossVQA Interactive Demo (`DEMO/`)
 
-Interactive web application and FastAPI inference service for **CrossVQA: Cross-Domain Knowledge Transfer from Document Images (`DocVQA`) to Natural Scene Images (`TextVQA`)**, built on `HuggingFaceTB/SmolVLM-500M-Base` and 13 PEFT LoRA checkpoints hosted on Hugging Face Hub (`gamusa/crossvqa-checkpoints`, namespace `ebs64_v2`).
+Interactive web application and FastAPI inference service for **CrossVQA: Cross-Domain Knowledge Transfer from Document Images (`DocVQA`) to Natural Scene Images (`TextVQA`)**, built on `HuggingFaceTB/SmolVLM-500M-Base` and **19 registered configurations** (standard PEFT LoRA adapters + Dual-LoRA routed adapters) hosted on Hugging Face Hub (`gamusa/crossvqa-checkpoints`, namespaces `ebs64_v2` and `ebs64_v2_b3_2ep`).
+
+> **Locked-In Thesis Scope:** `Z0`, `B1–B6` (`B6`, `B6_soft`), `B3_2ep` (2-epoch Joint), `M1` (`M1`, `M1_hard`), and Few-Shot `B1`/`B4` (`1%–25%`) are **locked in and executable live**. `M2`, `M3`, `Given-OCR`, and `InfoNCE` remain **Future Work (unverified prototypes in `TRAIN/src`)**.
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for system diagrams, single-backbone PEFT hot-swapping, and full REST contracts.
 
@@ -10,20 +12,27 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for system diagrams, single-backbone PEFT
 
 | Model Key | Description | Held-Out `NEW_test` (Doc ANLS / Text Acc / HM) |
 | :--- | :--- | :---: |
-| **`Z0`** | Frozen Zero-Shot (`SmolVLM-500M-Base`, adapters disabled) | `0.84%` / `22.63%` / `1.62%` |
-| **`B1`** | Target-Only LoRA (`100%` TextVQA) | `43.09%` / `54.78%` / `48.24%` |
-| **`B2`** | Source-Only LoRA (`100%` DocVQA) | `67.69%` / `39.55%` / `49.93%` |
-| **`B3`** | Joint Multi-Domain LoRA (`50/50` Interleaved) | `63.25%` / `52.76%` / `57.53%` |
-| **`B4`** | Sequential Transfer (`Doc -> Text`, best TextVQA & HM) | `56.04%` / `59.16%` / `57.56%` |
-| **`B5`** | Reverse Sequential (`Text -> Doc`, best DocVQA) | `71.36%` / `47.82%` / `57.27%` |
-| **`B1_pct_{01,05,10,25}`** | Few-Shot `B1` across `1%`, `5%`, `10%`, `25%` TextVQA | Text `44.30% -> 52.88%` |
-| **`B4_pct_{01,05,10,25}`** | Few-Shot `B4` across `1%`, `5%`, `10%`, `25%` TextVQA | HM `50.01% -> 52.11%` |
+| **`Z0`** | Frozen Zero-Shot (`SmolVLM-500M-Base`, adapters disabled) | `0.84%` / `24.08%` / `1.62%` |
+| **`B1`** | Target-Only LoRA (`100%` TextVQA, 2 ep) | `43.09%` / `54.68%` / `48.20%` |
+| **`B2`** | Source-Only LoRA (`100%` DocVQA, 2 ep) | `67.69%` / `39.77%` / `50.10%` |
+| **`B3`** | Joint Multi-Domain LoRA (`50/50` Interleaved, 1 ep / `1,105` steps) | `63.25%` / `52.84%` / `57.58%` |
+| **`B3_2ep`** | Joint Multi-Domain LoRA (`ebs64_v2_b3_2ep`, 2 ep / `2,212` steps, Upper Bound) | `71.73%` / `59.18%` / `64.85%` |
+| **`B4`** | Sequential Transfer (`Doc -> Text`, 2+2 ep, best continual TextVQA) | `56.04%` / `58.96%` / `57.46%` |
+| **`B5`** | Reverse Sequential (`Text -> Doc`, 2+2 ep, best sequential DocVQA) | `71.36%` / `48.14%` / `57.49%` |
+| **`B6`** | Independent Dual-LoRA (`B2`+`B1`) + Hard Router (`argmax`, 200 mb / 50 opt) | `63.55%` / `52.90%` / `57.74%` |
+| **`B6_soft`** | Independent Dual-LoRA (`B2`+`B1`) + Soft Router Control (`Softmax`) | `63.69%` / `52.86%` / `57.77%` |
+| **`M1`** | Proposed Dual-LoRA + Soft Router (`B2` warm-start + `1:4` Anchor, best Continual HM) | `66.50%` / `56.43%` / `61.05%` |
+| **`M1_hard`** | Ablation on `M1` Checkpoint with Hard `argmax` Routing | `63.47%` / `56.30%` / `59.67%` |
+| **`B1_pct_{01,05,10,25}`** | Few-Shot `B1` across `1%`, `5%`, `10%`, `25%` TextVQA | Text `44.59% -> 52.83%` |
+| **`B4_pct_{01,05,10,25}`** | Few-Shot `B4` across `1%`, `5%`, `10%`, `25%` TextVQA | HM `50.13% -> 52.10%` |
+
+*(All TextVQA scores use Official `EvalAIAnswerProcessor` + 10-way Leave-One-Out consensus.)*
 
 ---
 
 ## 2. Prerequisites & Hugging Face Repository Privacy
 
-Models are fetched lazily from `gamusa/crossvqa-checkpoints` (`~36.58 MB` per adapter) and cached under `DEMO/.cache/checkpoints/` (with the base backbone cached in Hugging Face Hub's local cache).
+Models are fetched lazily from `gamusa/crossvqa-checkpoints` (`~36.58 MB` per standard LoRA adapter; `~33.72 MB` per Dual-LoRA + Router bundle for `B6`/`M1`) and cached under `DEMO/.cache/checkpoints/` (with the base backbone cached in Hugging Face Hub's local cache).
 
 At startup — and whenever you click **Refresh Hub Status** in Gradio or query `GET /v1/hub-status` — the app checks repository visibility (`public` vs `private`) and validates `HF_TOKEN`:
 
@@ -86,7 +95,7 @@ python DEMO/app.py
 Features:
 - **Live Download & Load Progress:** First run downloads `SmolVLM-500M-Base` (`~1 GB`) and the selected adapter (`~36.6 MB`) with live Gradio progress tracking, or click **Preload Backbone + Default (`B4`)** in the header first.
 - **Cross-Tab Image Retention & Last-5 History:** Uploaded/selected images persist across Tabs 1–3, with a **Recently Accessed Images (Last 5)** strip above the tabs.
-- **Live Ground-Truth Scoring Note:** Entering optional ground-truth answers computes `ANLS` and `VQA-Accuracy` (`min(matches / 3.0, 1.0)`). Under TextVQA's 10-annotator formula, a single manually entered ground-truth string scores `33.3%` VQA-Accuracy on exact match (repeat or supply `gt | gt | gt` for `100%`).
+- **Live Ground-Truth Scoring Note:** Entering optional ground-truth answers computes `ANLS` and Official `EvalAIAnswerProcessor` + 10-way Leave-One-Out `VQA-Accuracy`. If fewer than 10 references are entered, references are padded/normalized against standard 3-consensus scaling (supply `gt | gt | gt` for `100%` exact-match calibration). For Dual-LoRA models (`B6`, `B6_soft`, `M1`, `M1_hard`), both `/v1/predict` and the Gradio UI also surface live `[w_doc, w_scene]` router weights.
 
 ### B. FastAPI REST Server (`DEMO/serve_api.py`)
 
@@ -110,7 +119,7 @@ curl -X POST http://127.0.0.1:8000/v1/predict \
 curl -X POST http://127.0.0.1:8000/v1/compare \
   -F "image=@sample.png" \
   -F "question=What is the invoice total?" \
-  -F "model_keys=Z0,B1,B2,B4,B3"
+  -F "model_keys=Z0,B1,B2,B4,B6,M1"
 ```
 
 ### Runtime Flags & Environment Variables
@@ -143,7 +152,7 @@ docker build -f DEMO/deploy/Dockerfile \
   -t crossvqa-demo:cuda .
 ```
 
-Persistent Docker volumes preserve downloaded Hugging Face weights (`crossvqa_hf_cache`) and `36.58 MB` adapters (`crossvqa_adapter_cache`) across restarts.
+Persistent Docker volumes preserve downloaded Hugging Face weights (`crossvqa_hf_cache`) and LoRA / Dual-LoRA checkpoint bundles (`crossvqa_adapter_cache`) across restarts.
 
 ### B. Hugging Face Spaces (One-Command Export Bundle)
 
