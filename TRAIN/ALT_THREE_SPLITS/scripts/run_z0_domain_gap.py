@@ -96,6 +96,7 @@ def extract_domain_embeddings(
     dedup_by_image_id: bool = True,
     seed: int = 42,
     return_keys: bool = False,
+    target_keys: Optional[List[str]] = None,
 ):
     """
     Extracts L2-normalized pooled visual projector embeddings using an early-exit
@@ -216,27 +217,49 @@ def extract_domain_embeddings(
             return (arr, keys_out) if return_keys else arr
         else:
             buf = []
+            buf_keys = []
             seen_stream = set()
-            for sample in tqdm(ds, desc=f"Extracting {dataset_name} ({split}) embeddings", total=max_samples):
+            target_set = {str(k) for k in target_keys} if target_keys else None
+            stream_limit = len(target_set) if target_set is not None else max_samples
+            stream_map: Dict[str, np.ndarray] = {}
+            for sample in tqdm(ds, desc=f"Extracting {dataset_name} ({split}) embeddings", total=stream_limit):
                 key = str(sample.get("image_id") or sample.get("sample_id") or len(keys_out) + len(buf))
-                if dedup_by_image_id:
+                if target_set is not None and key not in target_set:
+                    continue
+                if dedup_by_image_id or target_set is not None:
                     if key in seen_stream:
                         continue
                     seen_stream.add(key)
                 buf.append(sample)
-                keys_out.append(key)
-                if len(keys_out) >= max_samples:
+                buf_keys.append(key)
+                if len(seen_stream) >= stream_limit:
                     batch = collator(buf)
-                    embs.append(_forward_capture(batch, len(buf)))
-                    buf = []
+                    vecs = _forward_capture(batch, len(buf))
+                    for bk, bv in zip(buf_keys, vecs):
+                        stream_map[bk] = bv
+                    keys_out.extend(buf_keys)
+                    embs.append(vecs)
+                    buf, buf_keys = [], []
                     break
                 if len(buf) >= bs:
                     batch = collator(buf)
-                    embs.append(_forward_capture(batch, len(buf)))
-                    buf = []
+                    vecs = _forward_capture(batch, len(buf))
+                    for bk, bv in zip(buf_keys, vecs):
+                        stream_map[bk] = bv
+                    keys_out.extend(buf_keys)
+                    embs.append(vecs)
+                    buf, buf_keys = [], []
             if buf:
                 batch = collator(buf)
-                embs.append(_forward_capture(batch, len(buf)))
+                vecs = _forward_capture(batch, len(buf))
+                for bk, bv in zip(buf_keys, vecs):
+                    stream_map[bk] = bv
+                keys_out.extend(buf_keys)
+                embs.append(vecs)
+            if target_keys:
+                ordered_keys = [str(k) for k in target_keys if str(k) in stream_map]
+                arr = np.stack([stream_map[k] for k in ordered_keys], axis=0) if ordered_keys else np.zeros((0, 1), dtype=np.float32)
+                return (arr, ordered_keys) if return_keys else arr
     finally:
         handle.remove()
 
@@ -297,8 +320,39 @@ def run_umap_and_plot(
     plt.close(fig)
 
 
+def _resolve_manifest_groups(
+    doc_keys: List[str],
+    scene_keys: List[str],
+    manifest_path: str = "DATA_PIPELINE/ALT_THREE_SPLITS/splits/crossvqa_split_manifest_pooled.parquet",
+) -> Tuple[List[str], List[str]]:
+    """Maps deduplicated image_ids back to parent group_key (ucsf_document_id for DocVQA)."""
+    mpath = Path(manifest_path)
+    if not mpath.exists():
+        return list(doc_keys), list(scene_keys)
+    df = pl.read_parquet(mpath, columns=["dataset", "image_id", "group_key"]).unique(
+        subset=["dataset", "image_id"], keep="first"
+    )
+    lookup = {
+        (str(ds), str(img)): str(gk)
+        for ds, img, gk in zip(df["dataset"].to_list(), df["image_id"].to_list(), df["group_key"].to_list())
+    }
+    doc_groups = [lookup.get(("docvqa", str(k)), str(k)) for k in doc_keys]
+    scene_groups = [lookup.get(("textvqa", str(k)), str(k)) for k in scene_keys]
+    return doc_groups, scene_groups
+
+
 def main() -> None:
-    ensure_repo_root()
+    root = ensure_repo_root()
+    env_file = root / ".env"
+    if env_file.is_file():
+        for raw in env_file.read_text(encoding="utf-8").splitlines():
+            line = raw.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            k, v = k.strip(), v.strip().strip('"').strip("'")
+            if k and k not in os.environ:
+                os.environ[k] = v
     from TRAIN.src.losses import compute_proxy_a_distance, compute_rkhs_mmd
     from TRAIN.src.metrics import save_run_card
     from TRAIN.src.models import build_vlm_model_and_processor
@@ -321,6 +375,7 @@ def main() -> None:
     parser.add_argument("--eval_batch_size", type=int, default=None)
     parser.add_argument("--num_workers", type=int, default=None)
     parser.add_argument("--no_bucket_by_resolution", action="store_true")
+    parser.add_argument("--match_existing_umap", action="store_true", help="Match exact image_id list/order from existing umap_coords.parquet when re-extracting embeddings.")
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
 
@@ -416,18 +471,28 @@ def main() -> None:
             scene_keys = val_embeddings["textvqa"]["keys"]
             print(f"\n=== Phase A8/A9: Reusing {len(doc_embs)} DocVQA + {len(scene_embs)} TextVQA visual embeddings captured during '{args.domain_gap_split}' pass ===")
         else:
+            existing_doc_keys: Optional[List[str]] = None
+            existing_scene_keys: Optional[List[str]] = None
+            umap_p = run_dir / "umap_coords.parquet"
+            if args.match_existing_umap and umap_p.exists():
+                df_prev_umap = pl.read_parquet(umap_p)
+                existing_doc_keys = df_prev_umap.filter(pl.col("domain_type") == "document_text")["image_id"].to_list()
+                existing_scene_keys = df_prev_umap.filter(pl.col("domain_type") == "scene_text")["image_id"].to_list()
+                print(f"\n=== Matching exact {len(existing_doc_keys)} DocVQA + {len(existing_scene_keys)} TextVQA image_ids from existing umap_coords.parquet ===")
             print(f"\n=== Computing Phase A8 UMAP & A9 MMD / Proxy A-distance on '{args.domain_gap_split}' (N={args.domain_gap_samples}/domain, dedup={dedup_by_image_id}, early-exit LLM skip) ===")
             doc_embs, doc_keys = extract_domain_embeddings(
                 model, processor, model_type, "docvqa", args.domain_gap_split,
                 args.domain_gap_samples, eval_batch_size, device, args.local_data_dir,
                 num_workers=num_workers, bucket_by_resolution=bucket_by_resolution,
                 dedup_by_image_id=dedup_by_image_id, seed=args.seed, return_keys=True,
+                target_keys=existing_doc_keys,
             )
             scene_embs, scene_keys = extract_domain_embeddings(
                 model, processor, model_type, "textvqa", args.domain_gap_split,
                 args.domain_gap_samples, eval_batch_size, device, args.local_data_dir,
                 num_workers=num_workers, bucket_by_resolution=bucket_by_resolution,
                 dedup_by_image_id=dedup_by_image_id, seed=args.seed, return_keys=True,
+                target_keys=existing_scene_keys,
             )
 
         # Balance class sizes before Proxy A-distance & MMD
@@ -435,8 +500,25 @@ def main() -> None:
         if n_bal >= 10:
             doc_embs, doc_keys = doc_embs[:n_bal], doc_keys[:n_bal]
             scene_embs, scene_keys = scene_embs[:n_bal], scene_keys[:n_bal]
+            doc_groups, scene_groups = _resolve_manifest_groups(doc_keys, scene_keys)
             mmd_val = compute_rkhs_mmd(doc_embs, scene_embs, device=device)
-            pad_stats = compute_proxy_a_distance(doc_embs, scene_embs, n_splits=5, seed=args.seed)
+            pad_stats = compute_proxy_a_distance(
+                doc_embs,
+                scene_embs,
+                n_splits=5,
+                seed=args.seed,
+                doc_groups=doc_groups,
+                scene_groups=scene_groups,
+            )
+            np.savez_compressed(
+                run_dir / "domain_gap_embeddings.npz",
+                doc_embs=doc_embs,
+                scene_embs=scene_embs,
+                doc_keys=np.asarray(doc_keys, dtype=str),
+                scene_keys=np.asarray(scene_keys, dtype=str),
+                doc_groups=np.asarray(doc_groups, dtype=str),
+                scene_groups=np.asarray(scene_groups, dtype=str),
+            )
             run_umap_and_plot(
                 doc_embs, scene_embs, run_dir, args.model,
                 doc_keys=doc_keys, scene_keys=scene_keys, n_neighbors=args.umap_neighbors,
@@ -445,8 +527,12 @@ def main() -> None:
                 "n_doc": int(len(doc_embs)),
                 "n_scene": int(len(scene_embs)),
                 "dedup_by_image_id": dedup_by_image_id,
+                "group_kfold_by_parent_doc": True,
                 "rkhs_mmd": round(mmd_val, 6),
-                **{k: round(float(v), 6) for k, v in pad_stats.items()},
+                **{
+                    k: int(v) if k.startswith("n_") else round(float(v), 6)
+                    for k, v in pad_stats.items()
+                },
             }
             (run_dir / "domain_gap_metrics.json").write_text(
                 json.dumps(all_results["domain_gap"], indent=2), encoding="utf-8"

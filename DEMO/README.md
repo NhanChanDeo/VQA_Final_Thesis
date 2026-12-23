@@ -107,6 +107,10 @@ python DEMO/serve_api.py --host 127.0.0.1 --port 8000 --preload B4
 python DEMO/serve_api.py --host 127.0.0.1 --port 8000 --preload B4 --mount-gradio
 ```
 
+> **Windows Troubleshooting (`Internal Server Error` / Excluded Ports):**
+> - If Gradio raises `AttributeError: ... HTTP_422_UNPROCESSABLE_CONTENT` (shown in the browser as `Unexpected token 'I', "Internal S"... is not valid JSON`), Python is importing an older `starlette`/`fastapi` from `AppData\Roaming\Python\...`. Launch with **`python -s`** (or `$env:PYTHONNOUSERSITE = "1"`).
+> - If port `7860` or `8000` fails with `Cannot find empty port` / `WinError 10013` (reserved by Windows Hyper-V/WSL), pass an unreserved port such as **`--port 8501`** or **`--port 9000`**.
+
 Example `curl` calls:
 
 ```bash

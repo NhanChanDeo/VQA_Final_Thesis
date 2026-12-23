@@ -22,6 +22,7 @@ import json
 from pathlib import Path
 import sys
 from typing import Any, Dict, List, Optional, Sequence, Tuple
+import zlib
 import numpy as np
 
 _EVAL_DIR = Path(__file__).resolve().parent
@@ -40,7 +41,28 @@ from _eval_common import (  # noqa: E402
 )
 from TRAIN.src.metrics import compute_anls, compute_forgetting_rate, compute_transfer_gain, compute_vqa_accuracy  # noqa: E402
 
-DEFAULT_EXPS = ["Z0", "B1", "B2", "B3", "B3_2ep", "B4", "B5", "B6", "B6_soft", "M1", "M1_hard", "M2", "M3"]
+DEFAULT_EXPS = [
+    "Z0",
+    "B1",
+    "B2",
+    "B3",
+    "B3_2ep",
+    "B4",
+    "B5",
+    "B6",
+    "B6_soft",
+    "Oracle_B2_B1",
+    "M1",
+    "M1_hard",
+    "Oracle_B5_B4",
+    "M2",
+    "M3",
+]
+
+ORACLE_SPECS: Dict[str, Tuple[str, str, str]] = {
+    "Oracle_B2_B1": ("B2", "B1", "Oracle(B2, B1)"),
+    "Oracle_B5_B4": ("B5", "B4", "Oracle(B5, B4)"),
+}
 
 
 def load_jsonl_scores(jsonl_path: Path) -> Tuple[List[str], np.ndarray, np.ndarray]:
@@ -273,6 +295,39 @@ def paired_permutation_test(
             cluster_p = float((exceed_cl + 1) / (int(n_permutations) + 1))
 
     primary_p = cluster_p if cluster_p is not None else sample_p
+
+    # Paired cluster (or sample) bootstrap CI of difference + TOST equivalence checks (±2.0% and ±2.5%)
+    delta_ci_low: Optional[float] = None
+    delta_ci_high: Optional[float] = None
+    tost_p_020: Optional[float] = None
+    tost_p_025: Optional[float] = None
+    boot_b = min(max(int(n_permutations), 2000), 5000)
+    ci_rng = np.random.default_rng(int(seed) + 31)
+    boot_diffs: Optional[np.ndarray] = None
+    if sample_ids is not None and manifest_lookup and n_clusters is not None and matched > 0:
+        g_arr_ci = np.asarray(g_ids, dtype=np.int64)
+        cl_sums_ci = np.bincount(g_arr_ci, weights=diffs, minlength=n_clusters)
+        cl_cnts_ci = np.bincount(g_arr_ci, minlength=n_clusters).astype(np.float64)
+        bd_parts = []
+        for start in range(0, boot_b, chunk):
+            cur = min(chunk, boot_b - start)
+            draws = ci_rng.integers(0, n_clusters, size=(cur, n_clusters))
+            bd_parts.append(cl_sums_ci[draws].sum(axis=1) / np.maximum(cl_cnts_ci[draws].sum(axis=1), 1.0))
+        boot_diffs = np.concatenate(bd_parts)
+    elif len(diffs) > 1:
+        bd_parts = []
+        for start in range(0, boot_b, chunk):
+            cur = min(chunk, boot_b - start)
+            draws = ci_rng.integers(0, len(diffs), size=(cur, len(diffs)))
+            bd_parts.append(diffs[draws].mean(axis=1))
+        boot_diffs = np.concatenate(bd_parts)
+
+    if boot_diffs is not None and len(boot_diffs) > 0:
+        delta_ci_low = round(float(np.quantile(boot_diffs, 0.025)), 6)
+        delta_ci_high = round(float(np.quantile(boot_diffs, 0.975)), 6)
+        tost_p_020 = round(float(max(np.mean(boot_diffs <= -0.020), np.mean(boot_diffs >= 0.020))), 6)
+        tost_p_025 = round(float(max(np.mean(boot_diffs <= -0.025), np.mean(boot_diffs >= 0.025))), 6)
+
     out: Dict[str, Any] = {
         "delta": round(obs, 6),
         "p_value": round(primary_p, 6),
@@ -282,10 +337,71 @@ def paired_permutation_test(
         "ties": ties,
         "wins_b": wins_b,
     }
+    if delta_ci_low is not None and delta_ci_high is not None:
+        out["delta_ci_low"] = delta_ci_low
+        out["delta_ci_high"] = delta_ci_high
+        out["tost_p_020"] = tost_p_020
+        out["tost_p_025"] = tost_p_025
     if cluster_p is not None and n_clusters is not None:
         out["cluster_p_value"] = round(cluster_p, 6)
         out["n_clusters"] = int(n_clusters)
     return out
+
+
+def _canonical_pair_seed(domain: str, key_a: str, key_b: str, boot_seed: int) -> int:
+    lo, hi = sorted((str(key_a), str(key_b)))
+    token = f"{domain}:{lo}:{hi}".encode("utf-8")
+    return int((zlib.crc32(token) ^ int(boot_seed)) & 0x7FFFFFFF)
+
+
+def _cached_paired_test(
+    pair_cache: Dict[Tuple[str, str, str], Dict[str, Any]],
+    domain: str,
+    spec_target: str,
+    ids_target: Sequence[str],
+    vals_target: np.ndarray,
+    spec_base: str,
+    ids_base: Sequence[str],
+    vals_base: np.ndarray,
+    n_permutations: int,
+    boot_seed: int,
+    manifest_lookup: Optional[Dict[str, Dict[str, Any]]] = None,
+) -> Optional[Dict[str, Any]]:
+    """
+    Computes (target - base) exactly once per unordered canonical pair `(lo, hi)`
+    so `tg_vs_b1` / `fr_vs_b2` and all `pairwise_significance_*.csv` entries share
+    bit-identical p-values and strictly satisfy p(A, B) == p(B, A).
+    """
+    lo, hi = sorted((str(spec_target), str(spec_base)))
+    cache_key = (domain, lo, hi)
+    if cache_key not in pair_cache:
+        if lo == str(spec_base):
+            ids_lo, v_lo, ids_hi, v_hi = ids_base, vals_base, ids_target, vals_target
+        else:
+            ids_lo, v_lo, ids_hi, v_hi = ids_target, vals_target, ids_base, vals_base
+        aligned_ids, a_lo, b_hi = _align_paired_ids_and_scores(ids_lo, v_lo, ids_hi, v_hi)
+        if len(a_lo) == 0:
+            return None
+        pair_cache[cache_key] = paired_permutation_test(
+            b_hi,
+            a_lo,
+            n_permutations=n_permutations,
+            seed=_canonical_pair_seed(domain, lo, hi, boot_seed),
+            sample_ids=aligned_ids,
+            manifest_lookup=manifest_lookup,
+        )
+
+    base_res = pair_cache[cache_key]
+    res = dict(base_res)
+    if str(spec_target) == lo and str(spec_base) == hi:
+        # Caller requested (lo - hi), whereas cache stores (hi - lo)
+        res["delta"] = round(-float(base_res["delta"]), 6)
+        res["wins_a"] = int(base_res["wins_b"])
+        res["wins_b"] = int(base_res["wins_a"])
+        if "delta_ci_low" in base_res and "delta_ci_high" in base_res:
+            res["delta_ci_low"] = round(-float(base_res["delta_ci_high"]), 6)
+            res["delta_ci_high"] = round(-float(base_res["delta_ci_low"]), 6)
+    return res
 
 
 def _compute_all_pairs_table(
@@ -294,30 +410,39 @@ def _compute_all_pairs_table(
     n_permutations: int,
     seed: int,
     manifest_lookup: Optional[Dict[str, Dict[str, Any]]] = None,
+    pair_cache: Optional[Dict[Tuple[str, str, str], Dict[str, Any]]] = None,
 ) -> List[Dict[str, Any]]:
     """Computes ordered all-pairs cluster-level permutation significance tests (delta = B - A)."""
     id_key = "doc_ids" if domain == "docvqa" else "tv_ids"
     val_key = "doc_anls" if domain == "docvqa" else "tv_vqa"
+    cache = pair_cache if pair_cache is not None else {}
     pairs: List[Dict[str, Any]] = []
 
     for i, rec_a in enumerate(rows):
         for j, rec_b in enumerate(rows):
             if i == j:
                 continue
-            aligned_ids, a_vals, b_vals = _align_paired_ids_and_scores(
+            spec_a = f"{rec_a['exp']}@{rec_a.get('few_shot_pct', 100)}"
+            spec_b = f"{rec_b['exp']}@{rec_b.get('few_shot_pct', 100)}"
+            _, a_vals, b_vals = _align_paired_ids_and_scores(
                 rec_a["_raw"][id_key], rec_a["_raw"][val_key],
                 rec_b["_raw"][id_key], rec_b["_raw"][val_key],
             )
-            if len(a_vals) == 0:
-                continue
-            res = paired_permutation_test(
-                b_vals,
-                a_vals,
+            res = _cached_paired_test(
+                pair_cache=cache,
+                domain=domain,
+                spec_target=spec_b,
+                ids_target=rec_b["_raw"][id_key],
+                vals_target=rec_b["_raw"][val_key],
+                spec_base=spec_a,
+                ids_base=rec_a["_raw"][id_key],
+                vals_base=rec_a["_raw"][val_key],
                 n_permutations=n_permutations,
-                seed=seed + i * 31 + j,
-                sample_ids=aligned_ids,
+                boot_seed=seed,
                 manifest_lookup=manifest_lookup,
             )
+            if res is None:
+                continue
             pairs.append({
                 "domain": domain,
                 "metric": "anls" if domain == "docvqa" else "vqa_accuracy",
@@ -330,12 +455,144 @@ def _compute_all_pairs_table(
                 "mean_a": round(float(a_vals.mean()), 6),
                 "mean_b": round(float(b_vals.mean()), 6),
                 "delta_b_minus_a": res["delta"],
+                "delta_ci_low": res.get("delta_ci_low"),
+                "delta_ci_high": res.get("delta_ci_high"),
                 "p_value": res["p_value"],
                 "sample_p_value": res["sample_p_value"],
+                "tost_p_020": res.get("tost_p_020"),
+                "tost_p_025": res.get("tost_p_025"),
                 "significant_005": bool(res["p_value"] < 0.05),
                 "wins_b": res["wins_a"],
                 "ties": res["ties"],
                 "wins_a": res["wins_b"],
+            })
+    return pairs
+
+
+def compute_harmonic_mean_bootstrap_and_pairs(
+    rows: List[Dict[str, Any]],
+    manifest_lookup: Optional[Dict[str, Dict[str, Any]]],
+    n_bootstrap: int = 2000,
+    seed: int = 42,
+) -> List[Dict[str, Any]]:
+    """
+    Computes paired Cluster Block Bootstrap 95% CIs for Harmonic Mean (HM) and
+    all-pairs two-sided Delta-HM significance tests using shared cluster resamples.
+    """
+    valid = [r for r in rows if len(r["_raw"]["doc_anls"]) > 0 and len(r["_raw"]["tv_vqa"]) > 0]
+    if not valid or n_bootstrap <= 0:
+        return []
+
+    ref = valid[0]
+    ref_doc_ids = list(ref["_raw"]["doc_ids"])
+    ref_tv_ids = list(ref["_raw"]["tv_ids"])
+
+    def _cluster_index(ids: Sequence[str]):
+        if not manifest_lookup:
+            n = len(ids)
+            return np.arange(n, dtype=np.int64), n, np.ones(n, dtype=np.float64), False
+        gm: Dict[str, int] = {}
+        gids: List[int] = []
+        matched = 0
+        for sid in ids:
+            meta = manifest_lookup.get(str(sid))
+            if meta is not None:
+                gk = meta["group_key"]
+                matched += 1
+            else:
+                gk = str(sid)
+            if gk not in gm:
+                gm[gk] = len(gm)
+            gids.append(gm[gk])
+        if matched == 0:
+            n = len(ids)
+            return np.arange(n, dtype=np.int64), n, np.ones(n, dtype=np.float64), False
+        g_arr = np.asarray(gids, dtype=np.int64)
+        n_cl = len(gm)
+        cnts = np.bincount(g_arr, minlength=n_cl).astype(np.float64)
+        return g_arr, n_cl, cnts, True
+
+    g_doc, n_doc_cl, c_doc, has_doc_cl = _cluster_index(ref_doc_ids)
+    g_tv, n_tv_cl, c_tv, has_tv_cl = _cluster_index(ref_tv_ids)
+
+    rng = np.random.default_rng(int(seed) + 777)
+    b_draws = int(n_bootstrap)
+    doc_draws = rng.integers(0, n_doc_cl, size=(b_draws, n_doc_cl))
+    tv_draws = rng.integers(0, n_tv_cl, size=(b_draws, n_tv_cl))
+    doc_den = np.maximum(c_doc[doc_draws].sum(axis=1), 1.0)
+    tv_den = np.maximum(c_tv[tv_draws].sum(axis=1), 1.0)
+
+    boot_hms: Dict[str, np.ndarray] = {}
+    for rec in valid:
+        row_key = f"{rec['exp']}@{rec.get('few_shot_pct', 100)}"
+        _, _, doc_aligned = _align_paired_ids_and_scores(
+            ref_doc_ids, ref["_raw"]["doc_anls"], rec["_raw"]["doc_ids"], rec["_raw"]["doc_anls"]
+        )
+        _, _, tv_aligned = _align_paired_ids_and_scores(
+            ref_tv_ids, ref["_raw"]["tv_vqa"], rec["_raw"]["tv_ids"], rec["_raw"]["tv_vqa"]
+        )
+        if len(doc_aligned) != len(ref_doc_ids) or len(tv_aligned) != len(ref_tv_ids):
+            continue
+        doc_cl_sum = np.bincount(g_doc, weights=doc_aligned, minlength=n_doc_cl)
+        tv_cl_sum = np.bincount(g_tv, weights=tv_aligned, minlength=n_tv_cl)
+        md = doc_cl_sum[doc_draws].sum(axis=1) / doc_den
+        mt = tv_cl_sum[tv_draws].sum(axis=1) / tv_den
+        hm_arr = (2.0 * md * mt) / np.maximum(md + mt, 1e-8)
+        boot_hms[row_key] = hm_arr
+        lo = float(np.quantile(hm_arr, 0.025))
+        hi = float(np.quantile(hm_arr, 0.975))
+        hm_ci: Dict[str, Any] = {
+            "mean": round(float(rec["harmonic_mean"]), 6),
+            "ci_low": round(lo, 6),
+            "ci_high": round(hi, 6),
+            "half_width": round((hi - lo) / 2.0, 6),
+        }
+        if has_doc_cl and has_tv_cl:
+            hm_ci.update({
+                "cluster_ci_low": round(lo, 6),
+                "cluster_ci_high": round(hi, 6),
+                "cluster_half_width": round((hi - lo) / 2.0, 6),
+                "n_doc_clusters": int(n_doc_cl),
+                "n_tv_clusters": int(n_tv_cl),
+            })
+        rec["harmonic_mean_ci"] = hm_ci
+
+    pairs: List[Dict[str, Any]] = []
+    for i, rec_a in enumerate(valid):
+        for j, rec_b in enumerate(valid):
+            if i == j:
+                continue
+            ha = boot_hms.get(f"{rec_a['exp']}@{rec_a.get('few_shot_pct', 100)}")
+            hb = boot_hms.get(f"{rec_b['exp']}@{rec_b.get('few_shot_pct', 100)}")
+            if ha is None or hb is None:
+                continue
+            obs_delta = float(rec_b["harmonic_mean"]) - float(rec_a["harmonic_mean"])
+            diff = hb - ha
+            lo = float(np.quantile(diff, 0.025))
+            hi = float(np.quantile(diff, 0.975))
+            if np.allclose(diff, 0.0) and abs(obs_delta) < 1e-12:
+                p_boot = 1.0
+            else:
+                # Two-sided paired null-centered cluster bootstrap test (symmetric p(A,B)==p(B,A))
+                centered = diff - float(diff.mean())
+                exceed = int(np.sum(np.abs(centered) >= (abs(obs_delta) - 1e-12)))
+                p_boot = float((exceed + 1) / (len(diff) + 1))
+            pairs.append({
+                "domain": "harmonic_mean",
+                "metric": "harmonic_mean",
+                "exp_a": rec_a["exp"],
+                "exp_b": rec_b["exp"],
+                "label_a": rec_a["label"],
+                "label_b": rec_b["label"],
+                "n_doc_clusters": int(n_doc_cl),
+                "n_tv_clusters": int(n_tv_cl),
+                "hm_a": round(float(rec_a["harmonic_mean"]), 6),
+                "hm_b": round(float(rec_b["harmonic_mean"]), 6),
+                "delta_b_minus_a": round(obs_delta, 6),
+                "delta_ci_low": round(lo, 6),
+                "delta_ci_high": round(hi, 6),
+                "p_value": round(p_boot, 6),
+                "significant_005": bool(p_boot < 0.05),
             })
     return pairs
 
@@ -368,7 +625,7 @@ def render_markdown_table(rows: List[Dict[str, Any]]) -> str:
     has_cl = any("cluster_ci_low" in r.get("docvqa_anls", {}) for r in rows)
     ci_lbl = "95% Cluster CI" if has_cl else "95% CI"
     header = (
-        f"| Run | Namespace / Alias | DocVQA ANLS ({ci_lbl}) | TextVQA VQA-Acc ({ci_lbl}) | Harmonic Mean | "
+        f"| Run | Namespace / Alias | DocVQA ANLS ({ci_lbl}) | TextVQA VQA-Acc ({ci_lbl}) | Harmonic Mean ({ci_lbl}) | "
         "TG vs B1 ($p$) | FR vs B2 ($p$) |\n"
         "| :--- | :--- | :---: | :---: | :---: | :---: | :---: |"
     )
@@ -377,11 +634,13 @@ def render_markdown_table(rows: List[Dict[str, Any]]) -> str:
         ns_tag = r["source_namespace"]
         if r.get("alias_applied"):
             ns_tag = f"{ns_tag} (alias: {r['resolved_spec']})"
+        hm_stat = r.get("harmonic_mean_ci")
+        hm_str = _fmt_pct_ci(hm_stat) if hm_stat else f"{100.0 * r['harmonic_mean']:.2f}"
         tg = f"{100.0 * r['tg_vs_b1']['delta']:+.2f} (p={r['tg_vs_b1']['p_value']:.4f})" if "tg_vs_b1" in r else "—"
         fr = f"{100.0 * r['fr_vs_b2']['delta']:+.2f} (p={r['fr_vs_b2']['p_value']:.4f})" if "fr_vs_b2" in r else "—"
         lines.append(
             f"| {r['label']} | {ns_tag} | {_fmt_pct_ci(r['docvqa_anls'])} | {_fmt_pct_ci(r['textvqa_vqa_accuracy'])} | "
-            f"{100.0 * r['harmonic_mean']:.2f} | {tg} | {fr} |"
+            f"{hm_str} | {tg} | {fr} |"
         )
     return "\n".join(lines) + "\n"
 
@@ -394,14 +653,51 @@ def render_latex_table(rows: List[Dict[str, Any]]) -> str:
         "\\midrule",
     ]
     for r in rows:
+        hm_stat = r.get("harmonic_mean_ci")
+        hm_tex = _fmt_latex_ci(hm_stat) if hm_stat else f"{100.0 * r['harmonic_mean']:.2f}"
         tg = f"{100.0 * r['tg_vs_b1']['delta']:+.2f}" if "tg_vs_b1" in r else "--"
         fr = f"{100.0 * r['fr_vs_b2']['delta']:+.2f}" if "fr_vs_b2" in r else "--"
         lines.append(
             f"{r['label']} & {_fmt_latex_ci(r['docvqa_anls'])} & {_fmt_latex_ci(r['textvqa_vqa_accuracy'])} & "
-            f"{100.0 * r['harmonic_mean']:.2f} & {tg} & {fr} \\\\"
+            f"{hm_tex} & {tg} & {fr} \\\\"
         )
     lines.extend(["\\bottomrule", "\\end{tabular}"])
     return "\n".join(lines) + "\n"
+
+
+def _build_oracle_record(
+    exp: str,
+    doc_src: Dict[str, Any],
+    tv_src: Dict[str, Any],
+    display_label: str,
+) -> Dict[str, Any]:
+    doc_stat = dict(doc_src["docvqa_anls"])
+    doc_vqa_stat = dict(doc_src["docvqa_vqa_accuracy"])
+    tv_anls_stat = dict(tv_src["textvqa_anls"])
+    tv_stat = dict(tv_src["textvqa_vqa_accuracy"])
+    hm = (2.0 * doc_stat["mean"] * tv_stat["mean"]) / max(doc_stat["mean"] + tv_stat["mean"], 1e-8)
+    return {
+        "label": display_label,
+        "exp": exp,
+        "resolved_spec": f"oracle({doc_src['exp']},{tv_src['exp']})",
+        "alias_applied": False,
+        "source_namespace": f"{doc_src['source_namespace']}(oracle)",
+        "used_fallback": False,
+        "few_shot_pct": 100,
+        "run_dir": f"oracle({doc_src['exp']}_doc,{tv_src['exp']}_scene)",
+        "is_oracle": True,
+        "docvqa_anls": doc_stat,
+        "docvqa_vqa_accuracy": doc_vqa_stat,
+        "textvqa_anls": tv_anls_stat,
+        "textvqa_vqa_accuracy": tv_stat,
+        "harmonic_mean": round(float(hm), 6),
+        "_raw": {
+            "doc_ids": list(doc_src["_raw"]["doc_ids"]),
+            "doc_anls": np.asarray(doc_src["_raw"]["doc_anls"], dtype=np.float64),
+            "tv_ids": list(tv_src["_raw"]["tv_ids"]),
+            "tv_vqa": np.asarray(tv_src["_raw"]["tv_vqa"], dtype=np.float64),
+        },
+    }
 
 
 def run_suite(
@@ -493,9 +789,29 @@ def run_suite(
         }
 
     for exp in exps:
+        if exp in ORACLE_SPECS:
+            continue
         item = _try_load(exp, 100)
         if item is not None:
             loaded[(exp, 100)] = item
+
+    for exp in exps:
+        if exp in ORACLE_SPECS and (exp, 100) not in loaded:
+            doc_exp, tv_exp, lbl = ORACLE_SPECS[exp]
+            doc_src = loaded.get((doc_exp, 100)) or _try_load(doc_exp, 100)
+            tv_src = loaded.get((tv_exp, 100)) or _try_load(tv_exp, 100)
+            if doc_src is not None and tv_src is not None:
+                loaded[(exp, 100)] = _build_oracle_record(exp, doc_src, tv_src, lbl)
+                resolution_log.append({
+                    "exp": exp,
+                    "few_shot_pct": 100,
+                    "resolved_spec": f"oracle({doc_exp},{tv_exp})",
+                    "alias_applied": False,
+                    "source_namespace": doc_src["source_namespace"],
+                    "used_fallback": False,
+                    "status": "synthesized_oracle",
+                    "run_dir": f"oracle({doc_exp}_doc,{tv_exp}_scene)",
+                })
 
     for exp in few_shot_exps:
         for pct in few_shot_pcts:
@@ -506,6 +822,7 @@ def run_suite(
 
     b1_full = loaded.get(("B1", 100))
     b2_full = loaded.get(("B2", 100))
+    pair_cache: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
 
     main_rows: List[Dict[str, Any]] = []
     for exp in exps:
@@ -513,35 +830,37 @@ def run_suite(
         if rec is None:
             continue
         if b1_full is not None and exp != "B1":
-            tv_ids_aligned, a_tv, b_tv = _align_paired_ids_and_scores(
-                rec["_raw"]["tv_ids"], rec["_raw"]["tv_vqa"],
-                b1_full["_raw"]["tv_ids"], b1_full["_raw"]["tv_vqa"],
+            perm = _cached_paired_test(
+                pair_cache=pair_cache,
+                domain="textvqa",
+                spec_target=f"{exp}@100",
+                ids_target=rec["_raw"]["tv_ids"],
+                vals_target=rec["_raw"]["tv_vqa"],
+                spec_base="B1@100",
+                ids_base=b1_full["_raw"]["tv_ids"],
+                vals_base=b1_full["_raw"]["tv_vqa"],
+                n_permutations=n_permutations,
+                boot_seed=boot_seed,
+                manifest_lookup=manifest_lookup,
             )
-            if len(a_tv) > 0:
-                perm = paired_permutation_test(
-                    a_tv,
-                    b_tv,
-                    n_permutations=n_permutations,
-                    seed=boot_seed,
-                    sample_ids=tv_ids_aligned,
-                    manifest_lookup=manifest_lookup,
-                )
+            if perm is not None:
                 perm["tg_point"] = round(compute_transfer_gain(rec["textvqa_vqa_accuracy"]["mean"], b1_full["textvqa_vqa_accuracy"]["mean"]), 6)
                 rec["tg_vs_b1"] = perm
         if b2_full is not None and exp != "B2":
-            doc_ids_aligned, a_doc, b_doc = _align_paired_ids_and_scores(
-                b2_full["_raw"]["doc_ids"], b2_full["_raw"]["doc_anls"],
-                rec["_raw"]["doc_ids"], rec["_raw"]["doc_anls"],
+            perm = _cached_paired_test(
+                pair_cache=pair_cache,
+                domain="docvqa",
+                spec_target="B2@100",
+                ids_target=b2_full["_raw"]["doc_ids"],
+                vals_target=b2_full["_raw"]["doc_anls"],
+                spec_base=f"{exp}@100",
+                ids_base=rec["_raw"]["doc_ids"],
+                vals_base=rec["_raw"]["doc_anls"],
+                n_permutations=n_permutations,
+                boot_seed=boot_seed,
+                manifest_lookup=manifest_lookup,
             )
-            if len(a_doc) > 0:
-                perm = paired_permutation_test(
-                    a_doc,
-                    b_doc,
-                    n_permutations=n_permutations,
-                    seed=boot_seed + 10,
-                    sample_ids=doc_ids_aligned,
-                    manifest_lookup=manifest_lookup,
-                )
+            if perm is not None:
                 perm["fr_point"] = round(compute_forgetting_rate(b2_full["docvqa_anls"]["mean"], rec["docvqa_anls"]["mean"]), 6)
                 rec["fr_vs_b2"] = perm
         main_rows.append(rec)
@@ -553,51 +872,57 @@ def run_suite(
             src_rec = loaded.get((exp, pct))
             if src_rec is None:
                 continue
-            rec = {k: v for k, v in src_rec.items() if k != "_raw"}
+            rec = {k: v for k, v in src_rec.items()}
             if b1_pct is not None and exp != "B1":
-                tv_ids_aligned, a_tv, b_tv = _align_paired_ids_and_scores(
-                    src_rec["_raw"]["tv_ids"], src_rec["_raw"]["tv_vqa"],
-                    b1_pct["_raw"]["tv_ids"], b1_pct["_raw"]["tv_vqa"],
+                perm = _cached_paired_test(
+                    pair_cache=pair_cache,
+                    domain="textvqa",
+                    spec_target=f"{exp}@{pct}",
+                    ids_target=src_rec["_raw"]["tv_ids"],
+                    vals_target=src_rec["_raw"]["tv_vqa"],
+                    spec_base=f"B1@{pct}",
+                    ids_base=b1_pct["_raw"]["tv_ids"],
+                    vals_base=b1_pct["_raw"]["tv_vqa"],
+                    n_permutations=n_permutations,
+                    boot_seed=boot_seed,
+                    manifest_lookup=manifest_lookup,
                 )
-                if len(a_tv) > 0:
-                    perm = paired_permutation_test(
-                        a_tv,
-                        b_tv,
-                        n_permutations=n_permutations,
-                        seed=boot_seed + pct,
-                        sample_ids=tv_ids_aligned,
-                        manifest_lookup=manifest_lookup,
-                    )
+                if perm is not None:
                     perm["tg_point"] = round(
                         compute_transfer_gain(src_rec["textvqa_vqa_accuracy"]["mean"], b1_pct["textvqa_vqa_accuracy"]["mean"]), 6
                     )
                     rec["tg_vs_b1"] = perm
             if b2_full is not None and exp != "B2" and "fr_vs_b2" not in rec:
-                doc_ids_aligned, a_doc, b_doc = _align_paired_ids_and_scores(
-                    b2_full["_raw"]["doc_ids"], b2_full["_raw"]["doc_anls"],
-                    src_rec["_raw"]["doc_ids"], src_rec["_raw"]["doc_anls"],
+                perm = _cached_paired_test(
+                    pair_cache=pair_cache,
+                    domain="docvqa",
+                    spec_target="B2@100",
+                    ids_target=b2_full["_raw"]["doc_ids"],
+                    vals_target=b2_full["_raw"]["doc_anls"],
+                    spec_base=f"{exp}@{pct}",
+                    ids_base=src_rec["_raw"]["doc_ids"],
+                    vals_base=src_rec["_raw"]["doc_anls"],
+                    n_permutations=n_permutations,
+                    boot_seed=boot_seed,
+                    manifest_lookup=manifest_lookup,
                 )
-                if len(a_doc) > 0:
-                    perm = paired_permutation_test(
-                        a_doc,
-                        b_doc,
-                        n_permutations=n_permutations,
-                        seed=boot_seed + 100 + pct,
-                        sample_ids=doc_ids_aligned,
-                        manifest_lookup=manifest_lookup,
-                    )
+                if perm is not None:
                     perm["fr_point"] = round(
                         compute_forgetting_rate(b2_full["docvqa_anls"]["mean"], src_rec["docvqa_anls"]["mean"]), 6
                     )
                     rec["fr_vs_b2"] = perm
             fs_rows.append(rec)
 
-    all_pairs_doc = _compute_all_pairs_table(main_rows, "docvqa", n_permutations=n_permutations, seed=boot_seed + 200, manifest_lookup=manifest_lookup)
-    all_pairs_tv = _compute_all_pairs_table(main_rows, "textvqa", n_permutations=n_permutations, seed=boot_seed + 400, manifest_lookup=manifest_lookup)
+    all_pairs_doc = _compute_all_pairs_table(main_rows, "docvqa", n_permutations=n_permutations, seed=boot_seed, manifest_lookup=manifest_lookup, pair_cache=pair_cache)
+    all_pairs_tv = _compute_all_pairs_table(main_rows, "textvqa", n_permutations=n_permutations, seed=boot_seed, manifest_lookup=manifest_lookup, pair_cache=pair_cache)
+    all_pairs_hm = compute_harmonic_mean_bootstrap_and_pairs(main_rows, manifest_lookup=manifest_lookup, n_bootstrap=n_bootstrap, seed=boot_seed)
+    compute_harmonic_mean_bootstrap_and_pairs(fs_rows, manifest_lookup=manifest_lookup, n_bootstrap=n_bootstrap, seed=boot_seed + 111)
     if all_pairs_doc:
         _write_csv(out_dir / "pairwise_significance_docvqa.csv", all_pairs_doc)
     if all_pairs_tv:
         _write_csv(out_dir / "pairwise_significance_textvqa.csv", all_pairs_tv)
+    if all_pairs_hm:
+        _write_csv(out_dir / "pairwise_significance_hm.csv", all_pairs_hm)
 
     def _strip_raw(row_list: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         return [{k: v for k, v in r.items() if k != "_raw"} for r in row_list]

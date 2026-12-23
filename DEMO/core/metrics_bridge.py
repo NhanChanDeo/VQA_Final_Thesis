@@ -216,13 +216,21 @@ FIGURE_CAPTIONS = {
 def extract_benchmark_tables(summary: Dict[str, Any]) -> Tuple[str, List[List[Any]], List[List[Any]]]:
     """Formats Phase A domain gap and held-out NEW_test tables from CROSSVQA_RESULTS_TO_DATE.json."""
     gap = summary.get("zero_shot_domain_gap") or {}
+    grp_line = ""
+    if "group_proxy_a_distance" in gap:
+        grp_line = (
+            f"\n- **5-Fold Parent-Doc `StratifiedGroupKFold` (`ucsf_document_id` G={gap.get('n_doc_groups', 421)}):** "
+            f"Accuracy `{gap.get('group_accuracy', 0.0) * 100:.2f}%`, "
+            f"error rate `{gap.get('group_error_rate', 0.0):.6f}`, "
+            f"**Group $d_A$ = `{gap.get('group_proxy_a_distance', 0.0):.6f}`**"
+        )
     gap_md = (
         "### Phase A8/A9 Zero-Shot Latent Domain Gap (`SmolVLM-500M-Base`)\n"
         f"- **Deduplicated Sample Pairs:** `n_doc = {gap.get('n_doc', 794)}`, `n_scene = {gap.get('n_scene', 794)}`\n"
         f"- **RKHS MMD:** `{gap.get('rkhs_mmd', 0.0):.6f}`\n"
-        f"- **5-Fold Linear Probe Accuracy:** `{gap.get('accuracy', 0.0) * 100:.2f}%` "
-        f"(error rate `{gap.get('error_rate', 0.0):.6f}`)\n"
-        f"- **Proxy A-Distance (d_A):** `{gap.get('proxy_a_distance', 0.0):.6f}` (near theoretical ceiling `2.0`, confirming Hypothesis **H1**)"
+        f"- **5-Fold `StratifiedKFold` Linear Probe:** `{gap.get('accuracy', 0.0) * 100:.2f}%` "
+        f"(error rate `{gap.get('error_rate', 0.0):.6f}`), **Proxy A-Distance ($d_A$):** `{gap.get('proxy_a_distance', 0.0):.6f}`"
+        f"{grp_line}"
     )
 
     test_eval = (summary.get("evaluation") or {}).get("test") or {}
@@ -233,6 +241,12 @@ def extract_benchmark_tables(summary: Dict[str, Any]) -> Tuple[str, List[List[An
         lo = block.get("cluster_ci_low", block["ci_low"])
         hi = block.get("cluster_ci_high", block["ci_high"])
         return f"{block['mean']*100:.2f} [{lo*100:.2f}, {hi*100:.2f}]"
+
+    def _fmt_hm(row: Dict[str, Any]) -> Any:
+        hm_ci = row.get("harmonic_mean_ci")
+        if hm_ci:
+            return _fmt_ci(hm_ci)
+        return round(float(row.get("harmonic_mean", 0.0)) * 100, 2)
 
     def _fmt_delta(block: Dict[str, Any]) -> str:
         if not block:
@@ -246,7 +260,7 @@ def extract_benchmark_tables(summary: Dict[str, Any]) -> Tuple[str, List[List[An
                 row.get("label"),
                 _fmt_ci(row.get("docvqa_anls") or {}),
                 _fmt_ci(row.get("textvqa_vqa_accuracy") or {}),
-                round(float(row.get("harmonic_mean", 0.0)) * 100, 2),
+                _fmt_hm(row),
                 _fmt_delta(row.get("tg_vs_b1") or {}),
                 _fmt_delta(row.get("fr_vs_b2") or {}),
             ]
@@ -260,7 +274,7 @@ def extract_benchmark_tables(summary: Dict[str, Any]) -> Tuple[str, List[List[An
                 f"{row.get('few_shot_pct', 100)}%",
                 _fmt_ci(row.get("docvqa_anls") or {}),
                 _fmt_ci(row.get("textvqa_vqa_accuracy") or {}),
-                round(float(row.get("harmonic_mean", 0.0)) * 100, 2),
+                _fmt_hm(row),
                 _fmt_delta(row.get("tg_vs_b1") or {}),
                 _fmt_delta(row.get("fr_vs_b2") or {}),
             ]

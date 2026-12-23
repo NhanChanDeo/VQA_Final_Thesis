@@ -34,9 +34,14 @@ def test_benchmark_summary_and_figures_present():
     from DEMO.core.metrics_bridge import collect_test_figures, extract_benchmark_tables
 
     gap_md, main_rows, few_rows = extract_benchmark_tables(summary)
-    assert "0.916774" in gap_md
+    assert "0.917291" in gap_md
     assert "1.982366" in gap_md
-    assert len(main_rows) == 11  # Z0, B1..B3, B3_2ep, B4, B5, B6, B6_soft, M1, M1_hard
+    assert "StratifiedGroupKFold" in gap_md
+    assert "1.979849" in gap_md
+    assert len(main_rows) == 13  # Z0, B1..B3, B3_2ep, B4..B6, B6_soft, Oracle(B2, B1), M1, M1_hard, Oracle(B5, B4)
+    labels = [r[0] for r in main_rows]
+    assert "Oracle(B2, B1)" in labels
+    assert "Oracle(B5, B4)" in labels
     assert len(few_rows) == 10  # B1/B4 x {1,5,10,25,100}%
 
     figs = collect_test_figures(reg.figures_dir)

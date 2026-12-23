@@ -12,9 +12,16 @@
     "n_doc": 794,
     "n_scene": 794,
     "dedup_by_image_id": true,
-    "rkhs_mmd": 0.916774,
+    "group_kfold_by_parent_doc": true,
+    "rkhs_mmd": 0.917291,
     "error_rate": 0.004408,
     "accuracy": 0.995592,
-    "proxy_a_distance": 1.982366
+    "proxy_a_distance": 1.982366,
+    "group_error_rate": 0.005038,
+    "group_fold_error_rate": 0.005044,
+    "group_accuracy": 0.994962,
+    "group_proxy_a_distance": 1.979849,
+    "n_doc_groups": 421,
+    "n_scene_groups": 794
   }
 }

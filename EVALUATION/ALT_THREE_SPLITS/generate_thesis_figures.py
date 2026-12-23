@@ -41,8 +41,10 @@ EXP_COLORS = {
     "B5": "#D55E00",
     "B6": "#332288",
     "B6_soft": "#88CCEE",
+    "Oracle_B2_B1": "#882255",
     "M1": "#117733",
     "M1_hard": "#44AA99",
+    "Oracle_B5_B4": "#661100",
     "M2": "#8C564B",
     "M3": "#1F77B4",
 }
@@ -59,14 +61,19 @@ def plot_grouped_bars(main_results: List[Dict[str, Any]], out_path: Path, model:
     tv_m = [100.0 * r["textvqa_vqa_accuracy"]["mean"] for r in main_results]
     tv_hw = [100.0 * _primary_half_width(r["textvqa_vqa_accuracy"]) for r in main_results]
     hm_m = [100.0 * r["harmonic_mean"] for r in main_results]
+    hm_hw = [
+        100.0 * _primary_half_width(r["harmonic_mean_ci"]) if r.get("harmonic_mean_ci") else 0.0
+        for r in main_results
+    ]
 
     x = np.arange(len(labels))
     w = 0.26
-    fig, ax = plt.subplots(figsize=(max(10.5, 1.35 * len(labels)), 5.2), dpi=300)
+    fig, ax = plt.subplots(figsize=(max(11.5, 1.28 * len(labels)), 5.4), dpi=300)
 
-    b1 = ax.bar(x - w, doc_m, width=w, yerr=doc_hw, capsize=3, label="DocVQA ANLS (%)", color="#0072B2")
-    b2 = ax.bar(x, tv_m, width=w, yerr=tv_hw, capsize=3, label="TextVQA VQA-Acc (%)", color="#E69F00")
-    b3 = ax.bar(x + w, hm_m, width=w, label="Harmonic Mean (%)", color="#009E73")
+    b1 = ax.bar(x - w, doc_m, width=w, yerr=doc_hw, capsize=2.5, label="DocVQA ANLS (%)", color="#0072B2")
+    b2 = ax.bar(x, tv_m, width=w, yerr=tv_hw, capsize=2.5, label="TextVQA VQA-Acc (%)", color="#E69F00")
+    hm_kwargs = {"yerr": hm_hw, "capsize": 2.5} if any(v > 0 for v in hm_hw) else {}
+    b3 = ax.bar(x + w, hm_m, width=w, label="Harmonic Mean (%)", color="#009E73", **hm_kwargs)
 
     for bars in (b1, b2, b3):
         for bar in bars:
@@ -78,11 +85,11 @@ def plot_grouped_bars(main_results: List[Dict[str, Any]], out_path: Path, model:
                 textcoords="offset points",
                 ha="center",
                 va="bottom",
-                fontsize=7.5,
+                fontsize=7.0,
             )
 
     ax.set_xticks(x)
-    ax.set_xticklabels(labels, fontsize=9.5, fontweight="bold")
+    ax.set_xticklabels(labels, fontsize=9.0, fontweight="bold", rotation=18 if len(labels) >= 10 else 0, ha="right" if len(labels) >= 10 else "center")
     ax.set_ylabel("Score (%) with 95% Cluster Bootstrap CI", fontsize=10.5)
     ax.set_ylim(0, 88)
     ax.set_title(f"CrossVQA Performance Comparison ({model}, split={eval_split})", fontsize=12, fontweight="bold")
@@ -94,7 +101,7 @@ def plot_grouped_bars(main_results: List[Dict[str, Any]], out_path: Path, model:
 
 
 def plot_pareto_tradeoff(main_results: List[Dict[str, Any]], out_path: Path, model: str, eval_split: str) -> None:
-    fig, ax = plt.subplots(figsize=(7.6, 6.2), dpi=300)
+    fig, ax = plt.subplots(figsize=(8.0, 6.4), dpi=300)
 
     # Iso-Harmonic-Mean curves
     gx = np.linspace(5.0, 85.0, 200)
@@ -104,7 +111,6 @@ def plot_pareto_tradeoff(main_results: List[Dict[str, Any]], out_path: Path, mod
         gy = np.where(valid, (hm_pct * gx) / np.maximum(denom, 1e-6), np.nan)
         gy = np.where((gy >= 0) & (gy <= 85), gy, np.nan)
         ax.plot(gx, gy, linestyle="--", linewidth=0.9, color="#b0b0b0", alpha=0.7)
-        # Label curve near upper-right edge
         idx = np.nanargmin(np.abs(gx - 78.0))
         if np.isfinite(gy[idx]):
             ax.text(78.5, gy[idx], f"HM={hm_pct}%", fontsize=7.5, color="#777777", va="center")
@@ -116,26 +122,31 @@ def plot_pareto_tradeoff(main_results: List[Dict[str, Any]], out_path: Path, mod
         yv = 100.0 * r["textvqa_vqa_accuracy"]["mean"]
         yhw = 100.0 * _primary_half_width(r["textvqa_vqa_accuracy"])
         col = EXP_COLORS.get(r["exp"], "#333333")
-        ax.errorbar(xv, yv, xerr=xhw, yerr=yhw, fmt="o", markersize=8.5, capsize=3, color=col, elinewidth=1.3, label=f"{r['label']} (HM={100*r['harmonic_mean']:.2f}%)")
-        ax.annotate(r["label"], (xv, yv), xytext=(6, 5), textcoords="offset points", fontsize=9.5, fontweight="bold", color=col)
-        pts.append((xv, yv))
+        is_oracle = bool(r.get("is_oracle") or r["exp"].startswith("Oracle"))
+        marker = "*" if is_oracle else "o"
+        msize = 12.0 if is_oracle else 8.2
+        ax.errorbar(xv, yv, xerr=xhw, yerr=yhw, fmt=marker, markersize=msize, capsize=3, color=col, elinewidth=1.3, label=f"{r['label']} (HM={100*r['harmonic_mean']:.2f}%)")
+        offset = (-6, -12) if is_oracle else (6, 5)
+        ax.annotate(r["label"], (xv, yv), xytext=offset, textcoords="offset points", fontsize=8.8, fontweight="bold", color=col)
+        if not is_oracle:
+            pts.append((xv, yv))
 
-    # Pareto frontier (non-dominated points maximizing both x and y)
+    # Achievable Pareto frontier across actual trained/evaluated models (excluding Oracle upper bounds)
     pareto = [
         p for p in pts
         if not any((q[0] >= p[0] and q[1] >= p[1] and (q[0] > p[0] or q[1] > p[1])) for q in pts)
     ]
     pareto.sort(key=lambda t: t[0])
     if len(pareto) >= 2:
-        ax.plot([p[0] for p in pareto], [p[1] for p in pareto], linestyle="-", linewidth=1.6, color="#222222", alpha=0.7, label="Pareto Frontier")
+        ax.plot([p[0] for p in pareto], [p[1] for p in pareto], linestyle="-", linewidth=1.6, color="#222222", alpha=0.75, label="Achievable Pareto Frontier")
 
     ax.set_xlim(-2, 85)
     ax.set_ylim(0, 75)
     ax.set_xlabel("DocVQA ANLS (%)", fontsize=10.5)
     ax.set_ylabel("TextVQA VQA-Accuracy (%)", fontsize=10.5)
-    ax.set_title(f"Domain Trade-off & Pareto Frontier ({model}, split={eval_split})", fontsize=11.5, fontweight="bold")
+    ax.set_title(f"Domain Trade-off, Oracle Ceilings & Pareto Frontier ({model}, split={eval_split})", fontsize=11.5, fontweight="bold")
     ax.grid(True, alpha=0.22)
-    ax.legend(loc="lower left", fontsize=8.2, frameon=True)
+    ax.legend(loc="lower left", fontsize=7.6, frameon=True, ncol=2)
     plt.tight_layout()
     plt.savefig(out_path, dpi=300)
     plt.close(fig)
@@ -146,32 +157,105 @@ def plot_transfer_vs_forgetting(main_results: List[Dict[str, Any]], out_path: Pa
     if not pts:
         return
 
-    fig, ax = plt.subplots(figsize=(7.6, 5.8), dpi=300)
-    ax.axhline(0.0, color="#444444", linestyle="--", linewidth=1.1)
-    ax.axvline(0.0, color="#444444", linestyle="--", linewidth=1.1)
-    ax.axhspan(0, 12, xmin=0.0, xmax=0.5, facecolor="#e8f6ef", alpha=0.35)
+    fig, ax = plt.subplots(figsize=(9.2, 6.2), dpi=300)
+    ax.axhline(0.0, color="#444444", linestyle="--", linewidth=1.1, zorder=1)
+    ax.axvline(0.0, color="#444444", linestyle="--", linewidth=1.1, zorder=1)
 
-    xs_all, ys_all = [], []
+    # Ideal quadrant: positive Transfer Gain (y > 0) and negative Forgetting Rate (x < 0, on the right with inverted x)
+    ax.fill_between([0.0, -25.0], 0.0, 20.0, facecolor="#e8f6ef", alpha=0.55, zorder=0)
+
+    # Fixed non-overlapping label positions (data coords: FR%, TG%) + alignment for inverted x-axis
+    # (Remember: with inverted x-axis, larger positive FR is on the LEFT, negative FR is on the RIGHT)
+    label_layout = {
+        "B4": (15.0, 5.8, "left", "center"),
+        "M1_hard": (15.0, 1.8, "left", "center"),
+        "M1": (1.6, 5.8, "center", "bottom"),
+        "B3_2ep": (-6.6, 5.4, "left", "center"),
+        "Oracle_B5_B4": (-6.6, 2.3, "left", "center"),
+        "Oracle_B2_B1": (-2.0, -2.0, "left", "top"),
+        "B5": (-6.6, -6.5, "left", "center"),
+        "B3": (15.0, -1.8, "left", "center"),
+        "B6": (13.8, -5.0, "left", "center"),
+        "B6_soft": (6.2, -7.4, "left", "center"),
+    }
+    dual_lora_exps = {"B6", "B6_soft", "M1", "M1_hard"}
+
+    z0_row = None
     for r in pts:
+        exp = r["exp"]
         fr_pct = 100.0 * r["fr_vs_b2"]["fr_point"]
         tg_pct = 100.0 * r["tg_vs_b1"]["tg_point"]
-        xs_all.append(fr_pct)
-        ys_all.append(tg_pct)
-        col = EXP_COLORS.get(r["exp"], "#333333")
-        ax.scatter(fr_pct, tg_pct, s=110, color=col, zorder=4)
-        p_tg = r["tg_vs_b1"]["p_value"]
-        p_fr = r["fr_vs_b2"]["p_value"]
-        ax.annotate(
-            f"{r['label']}\n(TG={tg_pct:+.2f}%, FR={fr_pct:+.2f}%)\np_TG={p_tg:.4f}, p_FR={p_fr:.4f}",
-            (fr_pct, tg_pct),
-            xytext=(8, -6),
-            textcoords="offset points",
-            fontsize=8.0,
+        if exp == "Z0":
+            z0_row = (r, fr_pct, tg_pct)
+            continue
+
+        col = EXP_COLORS.get(exp, "#333333")
+        is_oracle = bool(r.get("is_oracle") or exp.startswith("Oracle"))
+        is_dual = exp in dual_lora_exps
+        marker = "*" if is_oracle else ("D" if is_dual else "o")
+        size = 210 if is_oracle else (95 if is_dual else 110)
+        zorder = 5 if is_oracle else (4 if is_dual else 3)
+
+        ax.scatter(
+            fr_pct,
+            tg_pct,
+            s=size,
+            marker=marker,
             color=col,
-            fontweight="bold",
+            edgecolors="white",
+            linewidths=0.8,
+            zorder=zorder,
         )
 
-    ax.invert_xaxis()  # Left = higher forgetting; Right (FR <= 0) = retention / backward transfer
+        lbl_txt = f"{r['label']}\n(TG={tg_pct:+.2f}%, FR={fr_pct:+.2f}%)"
+        tx, ty, ha, va = label_layout.get(exp, (fr_pct - 1.5, tg_pct + 0.8, "left", "center"))
+        ax.annotate(
+            lbl_txt,
+            xy=(fr_pct, tg_pct),
+            xytext=(tx, ty),
+            textcoords="data",
+            ha=ha,
+            va=va,
+            fontsize=8.2,
+            color=col,
+            fontweight="bold",
+            bbox=dict(boxstyle="round,pad=0.22", facecolor="white", edgecolor=col, alpha=0.88, linewidth=0.7),
+            arrowprops=dict(arrowstyle="-", color="#666666", linewidth=0.8, shrinkA=2, shrinkB=4),
+            zorder=6,
+        )
+
+    ax.set_xlim(16.2, -13.2)  # Inverted: left = higher forgetting; right (FR <= 0) = retention / backward transfer
+    ax.set_ylim(-9.4, 7.8)
+
+    ax.text(
+        -12.7,
+        7.35,
+        "Ideal Quadrant\n(+TG & Negative FR)",
+        ha="right",
+        va="top",
+        fontsize=8.5,
+        fontweight="bold",
+        color="#1b5e20",
+        alpha=0.9,
+    )
+
+    if z0_row is not None:
+        zr, z_fr, z_tg = z0_row
+        p_tg = zr["tg_vs_b1"]["p_value"]
+        p_fr = zr["fr_vs_b2"]["p_value"]
+        ax.text(
+            0.02,
+            0.03,
+            f"↙ Z0 (off-scale): TG={z_tg:+.2f}%, FR={z_fr:+.2f}% (p_TG={p_tg:.4f}, p_FR={p_fr:.4f})",
+            transform=ax.transAxes,
+            ha="left",
+            va="bottom",
+            fontsize=8.0,
+            fontweight="bold",
+            color=EXP_COLORS["Z0"],
+            bbox=dict(boxstyle="round,pad=0.3", facecolor="#f8f9fa", edgecolor="#999999", linewidth=0.8),
+        )
+
     ax.set_xlabel("Forgetting Rate on DocVQA vs. B2 (%)  [Lower / Negative is Better →]", fontsize=10)
     ax.set_ylabel("Transfer Gain on TextVQA vs. B1 (%)  [Higher is Better ↑]", fontsize=10)
     ax.set_title(f"Transfer Gain vs. Forgetting Rate Quadrant ({model}, split={eval_split})", fontsize=11.5, fontweight="bold")

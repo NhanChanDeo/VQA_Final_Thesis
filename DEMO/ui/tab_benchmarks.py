@@ -32,14 +32,14 @@ def build_benchmarks_tab(engine: CrossVQAEngine) -> None:
     )
     gr.Markdown(gap_md)
 
-    gr.Markdown("### Held-Out `NEW_test` Main Experiment Matrix (`Z0`, `B1–B6`, `B3_2ep`, `M1` — 95% Cluster CI)")
+    gr.Markdown("### Held-Out `NEW_test` Main Experiment Matrix (`Z0`, `B1–B6`, `B3_2ep`, `M1`, & `Oracle` Bounds — 95% Cluster CI)")
     gr.Dataframe(
         value=main_rows,
         headers=[
             "Run",
             "DocVQA ANLS [95% CI]",
             "TextVQA Acc [95% CI]",
-            "Harmonic Mean (%)",
+            "Harmonic Mean [95% CI]",
             "Transfer Gain vs B1",
             "Forgetting Rate vs B2",
         ],
@@ -55,7 +55,7 @@ def build_benchmarks_tab(engine: CrossVQAEngine) -> None:
             "Target Budget",
             "DocVQA ANLS [95% CI]",
             "TextVQA Acc [95% CI]",
-            "Harmonic Mean (%)",
+            "Harmonic Mean [95% CI]",
             "Transfer Gain vs B1",
             "Forgetting Rate vs B2",
         ],

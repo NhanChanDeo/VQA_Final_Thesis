@@ -6,13 +6,13 @@ Proposed CrossVQA M2 Alignment Losses & Phase A9 Domain Discrepancy Metrics:
 - compute_rkhs_mmd & compute_proxy_a_distance: Phase A9 evaluation metrics
 """
 
-from typing import Any, Dict, Iterable, Optional, Tuple
+from typing import Any, Dict, Iterable, Optional, Sequence, Tuple
 import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from sklearn.linear_model import LogisticRegression
-from sklearn.model_selection import StratifiedKFold
+from sklearn.model_selection import StratifiedGroupKFold, StratifiedKFold
 from sklearn.preprocessing import StandardScaler
 
 
@@ -240,10 +240,15 @@ def compute_proxy_a_distance(
     scene_embs: np.ndarray,
     n_splits: int = 5,
     seed: int = 42,
+    doc_groups: Optional[Sequence[Any]] = None,
+    scene_groups: Optional[Sequence[Any]] = None,
 ) -> Dict[str, float]:
     """
     Computes Proxy A-distance d_A = 2 * (1 - 2 * epsilon) via 5-fold stratified
     linear domain classification with strict per-fold StandardScaler fitting.
+    When `doc_groups` (e.g., ucsf_document_id) and `scene_groups` (e.g., image_id)
+    are supplied, also computes 5-fold StratifiedGroupKFold metrics ensuring parent
+    documents/images never span train and validation folds.
     """
     x = np.vstack([np.asarray(doc_embs, dtype=np.float32), np.asarray(scene_embs, dtype=np.float32)])
     y = np.concatenate(
@@ -267,8 +272,48 @@ def compute_proxy_a_distance(
 
     epsilon = float(np.mean(fold_errors))
     proxy_a_dist = max(0.0, 2.0 * (1.0 - 2.0 * epsilon))
-    return {
+    out: Dict[str, float] = {
         "error_rate": epsilon,
         "accuracy": 1.0 - epsilon,
         "proxy_a_distance": proxy_a_dist,
     }
+
+    if doc_groups is not None and scene_groups is not None:
+        if len(doc_groups) != len(doc_embs) or len(scene_groups) != len(scene_embs):
+            raise ValueError(
+                f"Group length mismatch: doc ({len(doc_groups)} vs {len(doc_embs)}), "
+                f"scene ({len(scene_groups)} vs {len(scene_embs)})."
+            )
+        groups = np.asarray(
+            [f"doc:{g}" for g in doc_groups] + [f"scene:{g}" for g in scene_groups],
+            dtype=object,
+        )
+        sgkf = StratifiedGroupKFold(n_splits=n_splits, shuffle=True, random_state=seed)
+        oof_preds = np.empty_like(y)
+        grp_fold_errors = []
+        for train_idx, test_idx in sgkf.split(x, y, groups):
+            if set(groups[train_idx]) & set(groups[test_idx]):
+                raise RuntimeError("StratifiedGroupKFold violated group isolation across train/test folds.")
+            scaler = StandardScaler()
+            x_train = scaler.fit_transform(x[train_idx])
+            x_test = scaler.transform(x[test_idx])
+            clf = LogisticRegression(max_iter=1000, random_state=seed)
+            clf.fit(x_train, y[train_idx])
+            preds = clf.predict(x_test)
+            oof_preds[test_idx] = preds
+            grp_fold_errors.append(float(np.mean(preds != y[test_idx])))
+
+        grp_oof_err = float(np.mean(oof_preds != y))
+        grp_pad = max(0.0, 2.0 * (1.0 - 2.0 * grp_oof_err))
+        out.update(
+            {
+                "group_error_rate": grp_oof_err,
+                "group_fold_error_rate": float(np.mean(grp_fold_errors)),
+                "group_accuracy": 1.0 - grp_oof_err,
+                "group_proxy_a_distance": grp_pad,
+                "n_doc_groups": float(len(set(doc_groups))),
+                "n_scene_groups": float(len(set(scene_groups))),
+            }
+        )
+
+    return out

@@ -378,18 +378,28 @@ def test_losses_queue_and_proxy_a_distance():
     loss_nce.backward()
     assert vis2.grad is not None
 
-    # Proxy A-distance: linearly separable vs identical
+    # Proxy A-distance: linearly separable vs identical + StratifiedGroupKFold group isolation
     rng = np.random.default_rng(42)
     doc_sep = rng.normal(loc=3.0, scale=0.3, size=(60, 8))
     scene_sep = rng.normal(loc=-3.0, scale=0.3, size=(60, 8))
-    res_sep = compute_proxy_a_distance(doc_sep, scene_sep, n_splits=5, seed=42)
+    doc_grps = [f"ucsf_{i // 3}" for i in range(60)]  # 20 multi-page parent docs
+    scene_grps = [f"tv_{i}" for i in range(60)]
+    res_sep = compute_proxy_a_distance(
+        doc_sep, scene_sep, n_splits=5, seed=42, doc_groups=doc_grps, scene_groups=scene_grps
+    )
     assert res_sep["proxy_a_distance"] > 1.8
+    assert res_sep["group_proxy_a_distance"] > 1.8
+    assert res_sep["n_doc_groups"] == 20.0
+    assert res_sep["n_scene_groups"] == 60.0
     assert compute_rkhs_mmd(doc_sep, scene_sep) > 0.1
 
     same_a = rng.normal(loc=0.0, scale=1.0, size=(80, 8))
     same_b = rng.normal(loc=0.0, scale=1.0, size=(80, 8))
-    res_same = compute_proxy_a_distance(same_a, same_b, n_splits=5, seed=42)
+    res_same = compute_proxy_a_distance(
+        same_a, same_b, n_splits=5, seed=42, doc_groups=[f"g_{i // 2}" for i in range(80)], scene_groups=[f"s_{i}" for i in range(80)]
+    )
     assert res_same["proxy_a_distance"] < 0.5
+    assert res_same["group_proxy_a_distance"] < 0.5
 
 
 def test_curriculum_transform_determinism_and_rgb():

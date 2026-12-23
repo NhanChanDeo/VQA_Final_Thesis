@@ -18,6 +18,7 @@ import csv
 from pathlib import Path
 import re
 import sys
+import textwrap
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 import matplotlib
 matplotlib.use("Agg")
@@ -289,26 +290,44 @@ def plot_summary(summary: Dict[str, object], out_path: Path, exp_tag: str, mode_
     if doc_c.get("Unlabeled", 0) + tv_c.get("Unlabeled", 0) > 0:
         cats.append("Unlabeled")
 
-    labels = [f"{k}: {ERROR_TAXONOMY_CLASSES.get(k, 'Pending visual inspection')[:38]}" for k in cats]
-    doc_pct = [100.0 * doc_c.get(k, 0) / doc_tot for k in cats]
-    tv_pct = [100.0 * tv_c.get(k, 0) / tv_tot for k in cats]
+    labels = [
+        textwrap.fill(
+            f"{k}: {ERROR_TAXONOMY_CLASSES.get(k, 'Pending visual inspection')}",
+            width=36,
+            subsequent_indent="    ",
+        )
+        for k in cats
+    ]
+    doc_cnts = [doc_c.get(k, 0) for k in cats]
+    tv_cnts = [tv_c.get(k, 0) for k in cats]
+    doc_pct = [100.0 * c / doc_tot for c in doc_cnts]
+    tv_pct = [100.0 * c / tv_tot for c in tv_cnts]
 
     y = np.arange(len(cats))
     h = 0.36
-    fig, ax = plt.subplots(figsize=(10.5, 5.2), dpi=300)
-    ax.barh(y - h / 2, doc_pct, height=h, label=f"DocVQA (n={summary['doc_total']})", color="#0072B2")
-    ax.barh(y + h / 2, tv_pct, height=h, label=f"TextVQA (n={summary['tv_total']})", color="#E69F00")
+    fig, ax = plt.subplots(figsize=(10.8, 5.6), dpi=300)
+    bars_doc = ax.barh(y - h / 2, doc_pct, height=h, label=f"DocVQA (n={summary['doc_total']})", color="#0072B2")
+    bars_tv = ax.barh(y + h / 2, tv_pct, height=h, label=f"TextVQA (n={summary['tv_total']})", color="#E69F00")
 
+    for bar, cnt, pct in zip(bars_doc, doc_cnts, doc_pct):
+        if cnt > 0:
+            ax.text(pct + 0.8, bar.get_y() + bar.get_height() / 2, f"{cnt} ({pct:.0f}%)", va="center", ha="left", fontsize=8.5, color="#004C77")
+    for bar, cnt, pct in zip(bars_tv, tv_cnts, tv_pct):
+        if cnt > 0:
+            ax.text(pct + 0.8, bar.get_y() + bar.get_height() / 2, f"{cnt} ({pct:.0f}%)", va="center", ha="left", fontsize=8.5, color="#996300")
+
+    max_pct = max(max(doc_pct, default=0.0), max(tv_pct, default=0.0), 10.0)
+    ax.set_xlim(0, max_pct * 1.16)
     ax.set_yticks(y)
     ax.set_yticklabels(labels, fontsize=9)
     ax.invert_yaxis()
     ax.set_xlabel("Share of Sampled Failures (%)", fontsize=10)
     ax.set_title(f"Error Taxonomy Distribution ({exp_tag} — {mode_note})", fontsize=11.5, fontweight="bold")
     ax.grid(axis="x", alpha=0.25)
-    ax.legend(fontsize=9.5, frameon=True)
+    ax.legend(fontsize=9.5, frameon=True, loc="lower right")
     plt.tight_layout()
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    plt.savefig(out_path, dpi=300)
+    plt.savefig(out_path, dpi=300, bbox_inches="tight", pad_inches=0.15)
     plt.close(fig)
 
 

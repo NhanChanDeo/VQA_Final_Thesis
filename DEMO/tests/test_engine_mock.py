@@ -259,3 +259,58 @@ def test_dual_lora_routing_cache_and_weights(tmp_path: Path):
     assert r_m1h.answer == "tok_302"
     assert r_m1h.router_weights == {"mode": "hard", "w_doc": 0.0, "w_scene": 1.0, "soft_w_doc": 0.15, "soft_w_scene": 0.85}
     assert len(dual_loads) == 1
+
+
+def test_single_backbone_isolation_between_peft_and_dual_lora(tmp_path: Path):
+    settings = DemoSettings.from_env(project_root=PROJECT_ROOT, device_override="cpu")
+    fake_api = SimpleNamespace(
+        repo_info=lambda *a, **kw: (_ for _ in ()).throw(Exception("401 private")),
+        whoami=lambda *a, **kw: (_ for _ in ()).throw(Exception("401")),
+    )
+    reg = CheckpointRegistry(settings.config_path, PROJECT_ROOT, hf_token=None, api=fake_api)
+    reg.cache_dir = tmp_path / "cache"
+
+    b4_dir = reg.cache_dir / "B4"
+    b4_dir.mkdir(parents=True)
+    (b4_dir / "adapter_config.json").write_text("{}", encoding="utf-8")
+    (b4_dir / "adapter_model.safetensors").write_bytes(b"stub")
+
+    m1_dir = reg.cache_dir / "M1"
+    m1_dir.mkdir(parents=True)
+    (m1_dir / "crossvqa_adapter_config.json").write_text("{}", encoding="utf-8")
+    (m1_dir / "dual_lora_weights.safetensors").write_bytes(b"stub")
+
+    # 1. Z0 -> M1 hands off unmutated _base_model to _dual_backbone with 1 backbone load
+    bb_loads = []
+
+    def _bb_loader(repo_id, longest_edge, device, dtype):
+        bb_loads.append(repo_id)
+        return _FakeBackbone(), _FakeProcessor()
+
+    engine_handoff = CrossVQAEngine(
+        settings=settings,
+        registry=reg,
+        backbone_loader=_bb_loader,
+        peft_loader=lambda base, adir, name: _FakePeftWrapper(base, name),
+        dual_lora_loader=lambda base, adir, mode, key: _FakeDualLoRAWrapper(key, mode),
+    )
+    img = Image.new("RGB", (32, 32), color=(40, 50, 60))
+    assert engine_handoff.predict(img, "Q?", model_key="Z0").answer == "tok_101"
+    assert engine_handoff.predict(img, "Q?", model_key="M1").answer == "tok_301"
+    assert len(bb_loads) == 1
+    assert engine_handoff._base_model is None
+    assert engine_handoff._dual_backbone is not None
+    assert engine_handoff.status_summary()["backbone_loaded"] is True
+
+    # 2. M1 -> B4 releases Dual-LoRA backbone; B4 -> M1 releases PEFT backbone
+    assert engine_handoff.predict(img, "Q?", model_key="B4").answer == "tok_102"
+    assert engine_handoff._dual_model is None
+    assert engine_handoff._dual_backbone is None
+    assert engine_handoff._peft_model is not None
+    assert "M1" not in engine_handoff.status_summary()["loaded_adapters"]
+
+    assert engine_handoff.predict(img, "Q?", model_key="M1").answer == "tok_301"
+    assert engine_handoff._peft_model is None
+    assert engine_handoff._base_model is None
+    assert engine_handoff._dual_model is not None
+    assert "B4" not in engine_handoff.status_summary()["loaded_adapters"]

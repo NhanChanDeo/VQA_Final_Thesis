@@ -158,7 +158,8 @@ def test_api_benchmark_and_hf_space_export(tmp_path: Path):
         assert r_bench.status_code == 200
         b = r_bench.json()
         assert b["zero_shot_domain_gap"]["proxy_a_distance"] == pytest.approx(1.982366)
-        assert len(b["evaluation"]["test"]["main_results"]) == 11
+        assert b["zero_shot_domain_gap"]["group_proxy_a_distance"] == pytest.approx(1.979849)
+        assert len(b["evaluation"]["test"]["main_results"]) == 13
 
     from DEMO.deploy.export_hf_space import export_space_bundle
 

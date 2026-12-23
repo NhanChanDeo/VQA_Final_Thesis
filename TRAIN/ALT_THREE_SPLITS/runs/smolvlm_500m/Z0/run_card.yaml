@@ -2,7 +2,7 @@ experiment:
   id: Z0_smolvlm_500m
   exp: Z0
   seed: 42
-  git_sha: 8ba2417
+  git_sha: 54aa08f
 data:
   regime: alt_three_splits
   revision: three-splits
@@ -12,12 +12,12 @@ model:
   architecture_mode: frozen_zero_shot
   load_in_4bit: false
 training:
-  hardware_profile: t4_16gb
-  eval_batch_size: 32
-  num_workers: 2
+  hardware_profile: l4_24gb
+  eval_batch_size: 4
+  num_workers: 0
   bucket_by_resolution: true
   dedup_by_image_id: true
-  fused_stage_b: true
+  fused_stage_b: false
 evaluation_results:
   splits:
     validation:
@@ -30,8 +30,15 @@ evaluation_results:
     n_doc: 794
     n_scene: 794
     dedup_by_image_id: true
-    rkhs_mmd: 0.916774
+    group_kfold_by_parent_doc: true
+    rkhs_mmd: 0.917291
     error_rate: 0.004408
     accuracy: 0.995592
     proxy_a_distance: 1.982366
+    group_error_rate: 0.005038
+    group_fold_error_rate: 0.005044
+    group_accuracy: 0.994962
+    group_proxy_a_distance: 1.979849
+    n_doc_groups: 421
+    n_scene_groups: 794
 meta: {}

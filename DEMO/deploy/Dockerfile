@@ -42,10 +42,12 @@ COPY DEMO/core /app/DEMO/core
 COPY DEMO/ui /app/DEMO/ui
 COPY DEMO/api /app/DEMO/api
 COPY DEMO/assets /app/DEMO/assets
+COPY TRAIN/src/adapters.py /app/TRAIN/src/adapters.py
 COPY CROSSVQA_RESULTS_TO_DATE.json /app/CROSSVQA_RESULTS_TO_DATE.json
 COPY EVALUATION/ALT_THREE_SPLITS/figures/test /app/EVALUATION/ALT_THREE_SPLITS/figures/test
 
-RUN mkdir -p /data/hf_cache /app/DEMO/.cache/checkpoints
+RUN mkdir -p /data/hf_cache /app/DEMO/.cache/checkpoints && \
+    touch /app/TRAIN/__init__.py /app/TRAIN/src/__init__.py
 
 EXPOSE 8000
 

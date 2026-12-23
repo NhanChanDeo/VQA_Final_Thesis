@@ -1,12 +1,13 @@
 """
-Thread-safe single-backbone VLM inference engine with PEFT LoRA hot-swapping.
-Loads HuggingFaceTB/SmolVLM-500M-Base once and switches between Z0 (disabled adapters)
-and any trained LoRA adapters (B1-B5, Few-Shot B1/B4 1%-25%).
+Thread-safe single-backbone VLM inference engine with PEFT LoRA hot-swapping & Dual-LoRA isolation.
+Loads HuggingFaceTB/SmolVLM-500M-Base once at a time and switches between Z0 (disabled adapters),
+PEFT LoRA adapters (B1-B5, B3_2ep, Few-Shot B1/B4 1%-25%), and Dual-LoRA bundles (B6, B6_soft, M1, M1_hard).
 """
 
 from __future__ import annotations
 
 import contextlib
+import gc
 import threading
 import time
 from dataclasses import dataclass
@@ -89,6 +90,8 @@ class CrossVQAEngine:
         self._dual_model: Any = None
         self._dual_loaded_cache_key: Optional[str] = None
         self._loaded_adapters: set[str] = set()
+        self._peft_adapter_order: List[str] = []
+        self._max_peft_adapters_in_memory: int = 4
         self._active_model_key: Optional[str] = None
         self._dtype = resolve_torch_dtype(self.settings.device)
 
@@ -116,6 +119,32 @@ class CrossVQAEngine:
         except Exception:
             return False
 
+    def _ensure_backbone_files_cached(
+        self,
+        repo_id: str,
+        progress_callback: Optional[Callable[[float, str], None]] = None,
+    ) -> None:
+        if not self._is_backbone_cached(repo_id):
+            from huggingface_hub import snapshot_download
+
+            if progress_callback:
+                progress_callback(
+                    0.15,
+                    f"Downloading base backbone '{repo_id}' (~1 GB, first run only)...",
+                )
+            snapshot_download(repo_id=repo_id, token=self.registry.hf_token)
+
+    def _default_load_processor(
+        self,
+        repo_id: str,
+        longest_edge: int,
+        progress_callback: Optional[Callable[[float, str], None]] = None,
+    ):
+        from transformers import AutoProcessor
+
+        self._ensure_backbone_files_cached(repo_id, progress_callback=progress_callback)
+        return AutoProcessor.from_pretrained(repo_id, size={"longest_edge": int(longest_edge)})
+
     def _default_load_backbone(
         self,
         repo_id: str,
@@ -124,27 +153,24 @@ class CrossVQAEngine:
         dtype: Any,
         progress_callback: Optional[Callable[[float, str], None]] = None,
     ):
-        from huggingface_hub import snapshot_download
-        from transformers import AutoProcessor
-
         try:
             from transformers import AutoModelForImageTextToText as AutoVLMModel
         except ImportError:
             from transformers import AutoModelForVision2Seq as AutoVLMModel
 
-        if not self._is_backbone_cached(repo_id):
-            if progress_callback:
-                progress_callback(
-                    0.15,
-                    f"Downloading base backbone '{repo_id}' (~1 GB, first run only)...",
-                )
-            snapshot_download(repo_id=repo_id, token=self.registry.hf_token)
+        self._ensure_backbone_files_cached(repo_id, progress_callback=progress_callback)
+        processor = self._processor
+        if processor is None:
+            processor = self._default_load_processor(
+                repo_id,
+                longest_edge,
+                progress_callback=progress_callback,
+            )
 
         if progress_callback:
             dtype_lbl = str(dtype).replace("torch.", "")
             progress_callback(0.42, f"Loading '{repo_id}' into memory ({device} / {dtype_lbl})...")
 
-        processor = AutoProcessor.from_pretrained(repo_id, size={"longest_edge": int(longest_edge)})
         model = AutoVLMModel.from_pretrained(
             repo_id,
             torch_dtype=dtype,
@@ -153,15 +179,13 @@ class CrossVQAEngine:
         model.eval()
         return model, processor
 
-    def load_backbone(
+    def _call_backbone_loader(
         self,
         progress_callback: Optional[Callable[[float, str], None]] = None,
-    ) -> None:
-        if self._base_model is not None and self._processor is not None:
-            return
+    ):
         loader = self._backbone_loader or self._default_load_backbone
         try:
-            model, processor = loader(
+            return loader(
                 self.registry.backbone.repo_id,
                 self.longest_edge,
                 self.settings.device,
@@ -170,14 +194,78 @@ class CrossVQAEngine:
             )
         except TypeError:
             # Support 4-arg custom loaders in unit tests
-            model, processor = loader(
+            return loader(
                 self.registry.backbone.repo_id,
                 self.longest_edge,
                 self.settings.device,
                 self._dtype,
             )
+
+    def _release_peft_backbone(self) -> None:
+        """Releases the PEFT/base backbone before loading an isolated Dual-LoRA backbone."""
+        if self._peft_model is None and self._base_model is None:
+            return
+        self._peft_model = None
+        self._base_model = None
+        self._loaded_adapters = {
+            k for k in self._loaded_adapters if self.registry.get_model(k).adapter_type == "dual_lora"
+        }
+        self._peft_adapter_order.clear()
+        if self._active_model_key is not None and self.registry.get_model(self._active_model_key).adapter_type != "dual_lora":
+            self._active_model_key = None
+        gc.collect()
+        if str(self.settings.device).startswith("cuda") and torch.cuda.is_available():
+            torch.cuda.empty_cache()
+
+    def _release_dual_backbone(self) -> None:
+        """Releases the Dual-LoRA model and backbone before loading a PEFT/base backbone."""
+        if self._dual_model is None and self._dual_backbone is None:
+            return
+        hook = getattr(self._dual_model, "_hook_handle", None)
+        if hook is not None and hasattr(hook, "remove"):
+            try:
+                hook.remove()
+            except Exception:
+                pass
+        self._dual_model = None
+        self._dual_backbone = None
+        self._dual_loaded_cache_key = None
+        self._loaded_adapters = {
+            k for k in self._loaded_adapters if self.registry.get_model(k).adapter_type != "dual_lora"
+        }
+        if self._active_model_key is not None and self.registry.get_model(self._active_model_key).adapter_type == "dual_lora":
+            self._active_model_key = None
+        gc.collect()
+        if str(self.settings.device).startswith("cuda") and torch.cuda.is_available():
+            torch.cuda.empty_cache()
+
+    def load_processor(
+        self,
+        progress_callback: Optional[Callable[[float, str], None]] = None,
+    ) -> None:
+        if self._processor is not None:
+            return
+        if self._backbone_loader is not None:
+            self.load_backbone(progress_callback=progress_callback)
+            return
+        self._processor = self._default_load_processor(
+            self.registry.backbone.repo_id,
+            self.longest_edge,
+            progress_callback=progress_callback,
+        )
+
+    def load_backbone(
+        self,
+        progress_callback: Optional[Callable[[float, str], None]] = None,
+    ) -> None:
+        if self._base_model is not None and self._processor is not None:
+            return
+        if self._dual_model is not None or self._dual_backbone is not None:
+            self._release_dual_backbone()
+        model, processor = self._call_backbone_loader(progress_callback=progress_callback)
         self._base_model = model
-        self._processor = processor
+        if self._processor is None:
+            self._processor = processor
 
     def _mount_peft_adapter(self, model_key: str, adapter_dir: Path) -> None:
         if self._peft_loader is not None:
@@ -200,8 +288,42 @@ class CrossVQAEngine:
             )
             self._peft_model.eval()
         elif model_key not in self._loaded_adapters:
+            while (
+                len(self._peft_adapter_order) >= self._max_peft_adapters_in_memory
+                and hasattr(self._peft_model, "delete_adapter")
+            ):
+                oldest = self._peft_adapter_order.pop(0)
+                if oldest in self._loaded_adapters:
+                    try:
+                        self._peft_model.delete_adapter(oldest)
+                    except Exception:
+                        pass
+                    self._loaded_adapters.discard(oldest)
+            gc.collect()
+            if str(self.settings.device).startswith("cuda") and torch.cuda.is_available():
+                torch.cuda.empty_cache()
             self._peft_model.load_adapter(str(adapter_dir), adapter_name=model_key, is_trainable=False)
+        if model_key in self._peft_adapter_order:
+            self._peft_adapter_order.remove(model_key)
+        self._peft_adapter_order.append(model_key)
         self._loaded_adapters.add(model_key)
+
+    def _ensure_dual_backbone(
+        self,
+        progress_callback: Optional[Callable[[float, str], None]] = None,
+    ) -> None:
+        if self._dual_backbone is not None:
+            return
+        if self._peft_model is None and self._base_model is not None:
+            # Reuse the unmutated base backbone instead of allocating a second copy.
+            self._dual_backbone = self._base_model
+            self._base_model = None
+            return
+        self._release_peft_backbone()
+        dual_bb, dual_proc = self._call_backbone_loader(progress_callback=progress_callback)
+        self._dual_backbone = dual_bb
+        if self._processor is None:
+            self._processor = dual_proc
 
     def _mount_dual_lora_adapter(
         self,
@@ -211,8 +333,9 @@ class CrossVQAEngine:
         cache_key: str,
         progress_callback: Optional[Callable[[float, str], None]] = None,
     ) -> None:
+        self._ensure_dual_backbone(progress_callback=progress_callback)
         if self._dual_lora_loader is not None:
-            self._dual_model = self._dual_lora_loader(self._dual_backbone or self._base_model, adapter_dir, routing_mode, model_key)
+            self._dual_model = self._dual_lora_loader(self._dual_backbone, adapter_dir, routing_mode, model_key)
             if hasattr(self._dual_model, "set_routing_mode"):
                 self._dual_model.set_routing_mode(routing_mode)
             self._dual_loaded_cache_key = cache_key
@@ -231,25 +354,6 @@ class CrossVQAEngine:
             mod = importlib.util.module_from_spec(spec_mod)
             spec_mod.loader.exec_module(mod)
             CrossVQADualAdapterModel = mod.CrossVQADualAdapterModel
-
-        if self._dual_backbone is None:
-            loader = self._backbone_loader or self._default_load_backbone
-            try:
-                dual_bb, _ = loader(
-                    self.registry.backbone.repo_id,
-                    self.longest_edge,
-                    self.settings.device,
-                    self._dtype,
-                    progress_callback,
-                )
-            except TypeError:
-                dual_bb, _ = loader(
-                    self.registry.backbone.repo_id,
-                    self.longest_edge,
-                    self.settings.device,
-                    self._dtype,
-                )
-            self._dual_backbone = dual_bb
 
         cfg = json.loads((adapter_dir / "crossvqa_adapter_config.json").read_text(encoding="utf-8"))
         if self._dual_model is None:
@@ -279,27 +383,13 @@ class CrossVQAEngine:
         progress_callback: Optional[Callable[[float, str], None]] = None,
     ) -> None:
         with self._infer_lock:
-            self.load_backbone(progress_callback=progress_callback)
-            for key in model_keys or []:
-                spec = self.registry.get_model(key)
-                if spec.adapter_type != "none":
-                    adapter_dir = self.registry.resolve_adapter_dir(
-                        key,
-                        progress_callback=progress_callback,
-                    )
-                    if adapter_dir is not None:
-                        if progress_callback:
-                            progress_callback(0.85, f"Mounting adapter '{key}'...")
-                        if spec.adapter_type == "dual_lora":
-                            self._mount_dual_lora_adapter(
-                                key,
-                                adapter_dir,
-                                spec.routing_mode,
-                                spec.cache_key or spec.key,
-                                progress_callback=progress_callback,
-                            )
-                        else:
-                            self._mount_peft_adapter(key, adapter_dir)
+            keys = list(model_keys or [])
+            if not keys:
+                self.load_backbone(progress_callback=progress_callback)
+            else:
+                for key in keys:
+                    with self._activated_model(key, progress_callback=progress_callback):
+                        pass
             if progress_callback:
                 progress_callback(1.0, "Backbone & adapters ready.")
 
@@ -310,18 +400,9 @@ class CrossVQAEngine:
         progress_callback: Optional[Callable[[float, str], None]] = None,
     ) -> Iterator[Any]:
         spec = self.registry.get_model(model_key)
-        self.load_backbone(progress_callback=progress_callback)
-
-        if spec.adapter_type == "none":
-            self._active_model_key = model_key
-            if self._peft_model is not None and hasattr(self._peft_model, "disable_adapter"):
-                with self._peft_model.disable_adapter():
-                    yield self._peft_model
-            else:
-                yield self._base_model
-            return
 
         if spec.adapter_type == "dual_lora":
+            self.load_processor(progress_callback=progress_callback)
             cache_key = spec.cache_key or spec.key
             if self._dual_model is not None and self._dual_loaded_cache_key == cache_key:
                 if hasattr(self._dual_model, "set_routing_mode"):
@@ -346,6 +427,17 @@ class CrossVQAEngine:
             )
             self._active_model_key = model_key
             yield self._dual_model
+            return
+
+        self.load_backbone(progress_callback=progress_callback)
+
+        if spec.adapter_type == "none":
+            self._active_model_key = model_key
+            if self._peft_model is not None and hasattr(self._peft_model, "disable_adapter"):
+                with self._peft_model.disable_adapter():
+                    yield self._peft_model
+            else:
+                yield self._base_model
             return
 
         if model_key in self._loaded_adapters:
@@ -527,7 +619,7 @@ class CrossVQAEngine:
         total_adapters = sum(1 for m in self.registry.models.values() if m.adapter_type != "none")
         return {
             "backbone_repo_id": self.registry.backbone.repo_id,
-            "backbone_loaded": self._base_model is not None,
+            "backbone_loaded": (self._base_model is not None) or (self._dual_backbone is not None),
             "backbone_cached": self._is_backbone_cached(self.registry.backbone.repo_id),
             "device": self.settings.device,
             "dtype": str(self._dtype).replace("torch.", ""),
