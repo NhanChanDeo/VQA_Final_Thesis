@@ -29,7 +29,11 @@ All parameters below (except gated `google/paligemma-3b-pt-448`, noted from offi
 - **Papers:** [`Marafioti_2025_SmolVLM.pdf`](../PLAN/Papers/Model%20Info/Marafioti_2025_SmolVLM.pdf) (`arXiv:2504.05299`), [`Laurencon_2024_Idefics3.pdf`](../PLAN/Papers/Model%20Info/Laurencon_2024_Idefics3.pdf) (`arXiv:2408.12637`)
 - **Architecture:** Implements the `Idefics3` image-splitting pipeline combined with **Pixel Shuffle** spatial compression, packing multiple patch embeddings into a single visual token to drastically cut context length and KV-cache VRAM.
 - **Role in `TRAIN/`:** `SmolVLM-500M-Base` (`768`-dim 12-layer ViT + `960`-dim 32-layer Llama decoder, `vocab_size=49,280`) runs pure `bf16`/`fp16` LoRA (`allow_4bit=false`) across the full CrossVQA matrix (`Z0`, `B1–B5`, `M1–M3`, 3 seeds, Few-Shot, ablations). `SmolVLM-Base` (`2.2B`) serves as the **intra-family scale control** on `Z0`, `B1`, `B2`, `B4`, `M2`.
-- **Collation & Processor Setting:** Requires nested image lists (`images=[[img] for img in images]`) and `size={"longest_edge": 1536}` (T4) / `2048` (L4/A100/G4).
+- **Collation & Processor Setting:** Requires nested image lists (`images=[[img] for img in images]`), `<image>\n` prompt prefix (`CrossVQADataCollator`), and `size={"longest_edge": 1536}` across **all** active GPU profiles (`l4_24gb`, `a100_40gb`, `g4_96gb`, `t4_16gb`) as well as the Demo (`512` on CPU; `2048` in `TRAIN/src/models.py` is only an unused function-signature fallback).
+- **Idefics3 Variable-Tile Image Pipeline:**
+  1. The processor caps the image's longest edge at `1536` px and splits it into a variable grid of fixed-size local tiles plus a global overview tile.
+  2. Batches are padded to the longest tile sequence $T_{\max}$ in the batch: `pixel_values` has shape `(B, T_max, C, H_tile, W_tile)` (5D) and `pixel_attention_mask` has shape `(B, T_max, H_tile, W_tile)` (4D).
+  3. **Downstream Handling in CrossVQA:** `mega_batch_bucket_indices` (`TRAIN/src/dataset.py`, `mega_batch_mult=32`) groups similarly sized images into micro-batches to minimize padded tiles, and `_extract_idefics3_tile_counts` (`TRAIN/src/adapters.py`) reads `pixel_attention_mask` (or non-zero `pixel_values`) so `_pool_visual_tokens` mean-pools **only valid non-padding tiles** into `(B, 960)` for `VisualSoftDomainRouter`.
 
 ### 2.2 `Qwen/Qwen2-VL-2B` — Cross-Architecture & Saturation Anchor
 - **Papers:** [`Wang_2024_Qwen2_VL.pdf`](../PLAN/Papers/Model%20Info/Wang_2024_Qwen2_VL.pdf) (`arXiv:2409.12191`), [`Dehghani_2023_NaViT.pdf`](../PLAN/Papers/Model%20Info/Dehghani_2023_NaViT.pdf) (`arXiv:2307.06304`)
@@ -108,10 +112,19 @@ model = Qwen2VLForConditionalGeneration.from_pretrained(
 | **`PaliGemma` (`paligemma`)** | `["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"]` | Matches Gemma/Gemma-2 linear layers. |
 | **`Pix2Struct` / `Donut`** | `["query", "key", "value", "output"]` (or `["q_proj", "v_proj", "k_proj", "out_proj"]` for mBART) | Small enough (~200–280M) to support full fine-tuning on 16 GB VRAM with gradient checkpointing. |
 
-### 3.4 Recommended 16 GB Colab T4 Training Stack
-1. `prepare_model_for_kbit_training(model, use_gradient_checkpointing=True)` (keeps `RMSNorm`/`LayerNorm` in `fp32` for stability).
-2. `optim="paged_adamw_8bit"` to offload AdamW moment spikes to host RAM.
-3. `per_device_train_batch_size=2`, `gradient_accumulation_steps=8` (effective batch size `16`), `group_by_length=True` to avoid padding small TextVQA crops to DocVQA lengths.
+### 3.4 Standardized `ebs64_v2` Hardware Profiles & Batching (`TRAIN/src/trainer.py`)
+All `ALT_THREE_SPLITS` runs target a fixed **effective batch size of `64`** (`per_device_train_batch_size × gradient_accumulation_steps = 64`), scaling micro-batch size and accumulation steps to GPU VRAM (`TRAIN/src/trainer.py` `HARDWARE_PROFILES` & `TRAIN/ALT_THREE_SPLITS/configs/backbones.yaml`):
+
+| Profile | `per_device_train_batch_size` | `gradient_accumulation_steps` | Effective Batch Size | `smolvlm_longest_edge` | Precision & Optimizer |
+| :--- | :---: | :---: | :---: | :---: | :--- |
+| **`l4_24gb` / `a100_40gb`** | `16` | `4` | **`64`** | `1536` | `bf16`, `adamw_torch_fused` |
+| **`g4_96gb`** | `16` | `4` | **`64`** | `1536` | `bf16`, `adamw_torch_fused` |
+| **`t4_16gb`** | `8` | `8` | **`64`** | `1536` | `fp16`, `paged_adamw_8bit` |
+| **`cpu`** | `2` | `1` | `2` | `512` | `fp32`, `adamw` |
+
+- **Total Optimizer Steps:** $\text{batches\_per\_epoch} = \lceil N / B_{\text{dev}} \rceil$, $\text{total\_opt\_steps} = \max(1, \lceil (\text{batches\_per\_epoch} \cdot E) / A \rceil)$.
+- **Padding Reduction:** `mega_batch_bucket_indices` sorts chunks of `32 × B_dev` samples descending by image pixel area $W \times H$ before shuffling micro-batches, avoiding padding small TextVQA crops up to large DocVQA tile counts.
+- **k-bit Stability (Qwen2-VL / 2.2B):** `prepare_model_for_kbit_training(model, use_gradient_checkpointing=True)` keeps `RMSNorm`/`LayerNorm` in `fp32` when 4-bit NF4 is active (`SmolVLM-500M-Base` runs pure `bf16`/`fp16` LoRA without 4-bit quantization).
 
 ---
 
