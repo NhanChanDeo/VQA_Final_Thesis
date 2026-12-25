@@ -119,3 +119,36 @@ def test_recent_images_mru_dedup_and_cap():
     gallery = recent_gallery_items(history_after_clear)
     assert len(gallery) == 5
     assert gallery[0][1].startswith("#1 (")
+
+
+def test_recent_images_browser_state_roundtrip():
+    import json
+    from PIL import Image
+    from DEMO.ui.theme import (
+        deserialize_recent_images,
+        image_fingerprint,
+        push_recent_image,
+        serialize_recent_images,
+    )
+
+    large_img = Image.new("RGB", (1200, 800), color=(20, 90, 160))
+    history = push_recent_image([], large_img)
+    encoded = serialize_recent_images(history)
+
+    # Must be pure JSON-serializable for gr.BrowserState (localStorage)
+    raw_json = json.dumps(encoded)
+    assert len(encoded) == 1
+    assert encoded[0]["data_url"].startswith("data:image/jpeg;base64,")
+    assert encoded[0]["caption"] == "1200x800"
+    assert encoded[0]["id"] == image_fingerprint(large_img)
+
+    # Hydrate back and verify downscaled thumbnail & graceful handling of invalid items
+    bad_entries = [{"id": "bad1", "data_url": "not-a-valid-data-url"}, "garbage", None]
+    restored = deserialize_recent_images(json.loads(raw_json) + bad_entries)
+    assert len(restored) == 1
+    assert restored[0]["id"] == image_fingerprint(large_img)
+    assert restored[0]["caption"] == "1200x800"
+    assert max(restored[0]["image"].size) <= 512
+
+    assert deserialize_recent_images(None) == []
+    assert deserialize_recent_images({}) == []

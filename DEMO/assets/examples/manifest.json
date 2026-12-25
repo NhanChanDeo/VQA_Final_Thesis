@@ -1,0 +1,52 @@
+{
+  "examples": [
+    {
+      "id": "custom_cafe_sign",
+      "domain": "custom",
+      "image_path": "DEMO/assets/examples/cross_domain_transfer_illustration_1798018054748.jpg",
+      "question": "What is written on the storefront sign?",
+      "answers": ["cafe", "cafe", "cafe"],
+      "note": "Scene-text OCR test on custom CrossVQA illustration"
+    },
+    {
+      "id": "custom_router_label",
+      "domain": "custom",
+      "image_path": "DEMO/assets/examples/cross_domain_transfer_illustration_1798018054748.jpg",
+      "question": "What is the label below the central neural network?",
+      "answers": ["neural transfer router", "neural transfer router", "neural transfer router"],
+      "note": "Diagram text reading test on custom CrossVQA illustration"
+    },
+    {
+      "id": "custom_source_domain",
+      "domain": "custom",
+      "image_path": "DEMO/assets/examples/cross_domain_transfer_illustration_1798018054748.jpg",
+      "question": "What is the source domain shown on the left?",
+      "answers": ["2d structured document", "2d structured document", "2d structured document"],
+      "note": "Source-domain label reading test"
+    },
+    {
+      "id": "custom_transfer_phrase",
+      "domain": "custom",
+      "image_path": "DEMO/assets/examples/cross_domain_transfer_illustration_1798018054748.jpg",
+      "question": "What phrase appears inside the bottom of the central circle?",
+      "answers": ["cross-domain transfer", "cross-domain transfer", "cross-domain transfer"],
+      "note": "Central transfer label reading test"
+    },
+    {
+      "id": "custom_table_cols",
+      "domain": "custom",
+      "image_path": "DEMO/assets/examples/cross_domain_transfer_illustration_1798018054748.jpg",
+      "question": "How many columns are in the table on the document?",
+      "answers": ["4", "4", "4"],
+      "note": "Structured 2D table counting test (E3 layout check)"
+    },
+    {
+      "id": "custom_street_lamp",
+      "domain": "custom",
+      "image_path": "DEMO/assets/examples/cross_domain_transfer_illustration_1798018054748.jpg",
+      "question": "Is there a street lamp next to the cafe?",
+      "answers": ["yes", "yes", "yes"],
+      "note": "Visual grounding yes/no test"
+    }
+  ]
+}

@@ -38,10 +38,12 @@ from DEMO.ui.theme import (  # noqa: E402
     CUSTOM_CSS,
     MAX_RECENT_IMAGES,
     build_gradio_theme,
+    deserialize_recent_images,
     format_hub_status_html,
     image_fingerprint,
     push_recent_image,
     recent_gallery_items,
+    serialize_recent_images,
 )
 
 
@@ -119,9 +121,11 @@ def build_demo(
         demo.load(fn=lambda: _refresh_hub_banner(""), inputs=[], outputs=[hub_banner])
 
         # Shared per-session image state (retained across tabs) & MRU last-5 recent images
+        # BrowserState persists compact thumbnails in browser localStorage across page refreshes.
         shared_image_state = gr.State(None)
         shared_fp_state = gr.State(None)
         recent_images_state = gr.State([])
+        recent_images_browser = gr.BrowserState([], storage_key="crossvqa_recent_images_v1")
 
         with gr.Accordion(f"Recently Accessed Images (Last {MAX_RECENT_IMAGES} — click to reuse in any tab)", open=True):
             with gr.Row():
@@ -148,18 +152,40 @@ def build_demo(
             with gr.Tab("4. Thesis Benchmark Dashboard"):
                 build_benchmarks_tab(active_engine)
 
+        def _hydrate_recent(stored_items):
+            hydrated = deserialize_recent_images(stored_items, max_items=MAX_RECENT_IMAGES)
+            return hydrated, recent_gallery_items(hydrated)
+
+        demo.load(
+            fn=_hydrate_recent,
+            inputs=[recent_images_browser],
+            outputs=[recent_images_state, recent_gallery],
+        )
+
         def _on_image_changed(img, current_fp, recent_items):
             new_fp = image_fingerprint(img)
             if new_fp == current_fp:
-                return gr.skip(), gr.skip(), gr.skip(), gr.skip()
+                return gr.skip(), gr.skip(), gr.skip(), gr.skip(), gr.skip()
             updated_recent = push_recent_image(recent_items, img, max_items=MAX_RECENT_IMAGES)
-            return img, new_fp, updated_recent, recent_gallery_items(updated_recent)
+            return (
+                img,
+                new_fp,
+                updated_recent,
+                recent_gallery_items(updated_recent),
+                serialize_recent_images(updated_recent, max_items=MAX_RECENT_IMAGES),
+            )
 
         for img_comp in (single_img, arena_img, fs_img):
             img_comp.change(
                 fn=_on_image_changed,
                 inputs=[img_comp, shared_fp_state, recent_images_state],
-                outputs=[shared_image_state, shared_fp_state, recent_images_state, recent_gallery],
+                outputs=[
+                    shared_image_state,
+                    shared_fp_state,
+                    recent_images_state,
+                    recent_gallery,
+                    recent_images_browser,
+                ],
             )
 
         def _sync_tab_image(shared_img, tab_img):
@@ -173,12 +199,35 @@ def build_demo(
 
         def _on_select_recent(evt: gr.SelectData, recent_items):
             if not recent_items or evt.index is None or evt.index >= len(recent_items):
-                return gr.skip(), gr.skip(), gr.skip(), gr.skip(), gr.skip(), gr.skip(), gr.skip()
-            chosen_img = recent_items[evt.index]["image"]
+                return (
+                    gr.skip(),
+                    gr.skip(),
+                    gr.skip(),
+                    gr.skip(),
+                    gr.skip(),
+                    gr.skip(),
+                    gr.skip(),
+                    gr.skip(),
+                )
+            chosen_entry = recent_items[evt.index]
+            chosen_img = chosen_entry["image"]
             new_fp = image_fingerprint(chosen_img)
-            updated_recent = push_recent_image(recent_items, chosen_img, max_items=MAX_RECENT_IMAGES)
+            # Promote the existing entry directly so rehydrated thumbnails keep their original id without duplicating
+            updated_recent = [
+                chosen_entry,
+                *[item for idx, item in enumerate(recent_items) if idx != evt.index],
+            ][:MAX_RECENT_IMAGES]
             gallery_vals = recent_gallery_items(updated_recent)
-            return chosen_img, new_fp, updated_recent, gallery_vals, chosen_img, chosen_img, chosen_img
+            return (
+                chosen_img,
+                new_fp,
+                updated_recent,
+                gallery_vals,
+                serialize_recent_images(updated_recent, max_items=MAX_RECENT_IMAGES),
+                chosen_img,
+                chosen_img,
+                chosen_img,
+            )
 
         recent_gallery.select(
             fn=_on_select_recent,
@@ -188,6 +237,7 @@ def build_demo(
                 shared_fp_state,
                 recent_images_state,
                 recent_gallery,
+                recent_images_browser,
                 single_img,
                 arena_img,
                 fs_img,
@@ -195,9 +245,13 @@ def build_demo(
         )
 
         def _clear_recent():
-            return [], []
+            return [], [], []
 
-        clear_recent_btn.click(fn=_clear_recent, inputs=[], outputs=[recent_images_state, recent_gallery])
+        clear_recent_btn.click(
+            fn=_clear_recent,
+            inputs=[],
+            outputs=[recent_images_state, recent_gallery, recent_images_browser],
+        )
 
     return demo
 

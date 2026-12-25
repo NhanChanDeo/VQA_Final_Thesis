@@ -4,7 +4,9 @@ Gradio theme, CSS styling, and status banner formatting helpers for CrossVQA DEM
 
 from __future__ import annotations
 
+import base64
 import hashlib
+import io
 import html
 from typing import Any, Dict, List, Optional, Tuple
 from PIL import Image
@@ -175,3 +177,75 @@ def recent_gallery_items(recent_items: Optional[List[Dict[str, Any]]]) -> List[T
         for idx, item in enumerate(recent_items or [])
         if item.get("image") is not None
     ]
+
+
+def serialize_recent_images(
+    recent_items: Optional[List[Dict[str, Any]]],
+    max_items: int = MAX_RECENT_IMAGES,
+    max_edge: int = 512,
+    jpeg_quality: int = 80,
+) -> List[Dict[str, str]]:
+    """
+    Serializes MRU recent images into compact JSON-safe entries for gr.BrowserState (localStorage).
+    Uses downscaled JPEG data URLs so 5 items stay well under browser ~5 MB storage limits.
+    """
+    payload: List[Dict[str, str]] = []
+    for item in (recent_items or [])[:max_items]:
+        img = item.get("image")
+        if img is None:
+            continue
+        rgb = img.convert("RGB")
+        if max(rgb.size) > max_edge:
+            rgb.thumbnail((max_edge, max_edge), Image.Resampling.LANCZOS)
+        buf = io.BytesIO()
+        rgb.save(buf, format="JPEG", quality=jpeg_quality, optimize=True)
+        b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+        payload.append(
+            {
+                "id": str(item.get("id") or image_fingerprint(img) or ""),
+                "caption": str(item.get("caption") or f"{img.width}x{img.height}"),
+                "data_url": f"data:image/jpeg;base64,{b64}",
+            }
+        )
+    return payload
+
+
+def deserialize_recent_images(
+    stored_items: Optional[Any],
+    max_items: int = MAX_RECENT_IMAGES,
+) -> List[Dict[str, Any]]:
+    """
+    Hydrates in-memory MRU recent-images entries from gr.BrowserState JSON payload.
+    Gracefully skips missing or corrupted entries.
+    """
+    if not isinstance(stored_items, list):
+        return []
+    hydrated: List[Dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    for entry in stored_items:
+        if not isinstance(entry, dict):
+            continue
+        data_url = entry.get("data_url")
+        if not isinstance(data_url, str) or "," not in data_url:
+            continue
+        try:
+            _, b64_part = data_url.split(",", 1)
+            raw_bytes = base64.b64decode(b64_part)
+            with Image.open(io.BytesIO(raw_bytes)) as decoded:
+                img = decoded.convert("RGB").copy()
+        except Exception:
+            continue
+        item_id = str(entry.get("id") or image_fingerprint(img) or "")
+        if not item_id or item_id in seen_ids:
+            continue
+        seen_ids.add(item_id)
+        hydrated.append(
+            {
+                "id": item_id,
+                "image": img,
+                "caption": str(entry.get("caption") or f"{img.width}x{img.height}"),
+            }
+        )
+        if len(hydrated) >= max_items:
+            break
+    return hydrated
