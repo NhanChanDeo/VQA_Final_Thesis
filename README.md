@@ -108,6 +108,23 @@ for sample in dataset:
     break
 ```
 
+### 3.1 Running the Interactive Demo App (Gradio + FastAPI)
+
+Activate the `crossvqa-demo` Conda environment and launch with `-s` (recommended on Windows so user-site packages in `AppData` do not shadow Conda's `starlette`/`fastapi`):
+
+```powershell
+# Unified Server: Gradio UI at "/" + FastAPI REST at "/v1/*" and "/docs"
+conda activate crossvqa-demo
+python -s DEMO/serve_api.py --host 127.0.0.1 --port 8501 --mount-gradio
+
+# Or Gradio-only UI:
+python -s DEMO/app.py --host 127.0.0.1 --port 8501
+```
+
+- **Gradio UI:** `http://127.0.0.1:8501/` (`Interactive VQA`, `Cross-Domain Arena`, `Few-Shot Scaling`, `Benchmark Dashboard`)
+- **Swagger Docs:** `http://127.0.0.1:8501/docs`
+- Pass `--preload M1 B4 B6` to preload adapters at startup, and use `--port 8501` (or `9000`) if Windows Hyper-V/WSL reserves `7860`/`8000`. See [`DEMO/README.md`](DEMO/README.md) for full setup, Docker, and environment options.
+
 ---
 
 ## 4. Repository Layout
