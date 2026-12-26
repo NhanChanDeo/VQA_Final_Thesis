@@ -101,33 +101,81 @@ def plot_grouped_bars(main_results: List[Dict[str, Any]], out_path: Path, model:
 
 
 def plot_pareto_tradeoff(main_results: List[Dict[str, Any]], out_path: Path, model: str, eval_split: str) -> None:
-    fig, ax = plt.subplots(figsize=(8.0, 6.4), dpi=300)
+    fig, ax = plt.subplots(figsize=(9.2, 6.8), dpi=300)
 
     # Iso-Harmonic-Mean curves
-    gx = np.linspace(5.0, 85.0, 200)
+    gx = np.linspace(5.0, 90.0, 220)
     for hm_pct in (20, 30, 40, 50, 60, 70):
         denom = 2.0 * gx - hm_pct
         valid = denom > 1.0
         gy = np.where(valid, (hm_pct * gx) / np.maximum(denom, 1e-6), np.nan)
         gy = np.where((gy >= 0) & (gy <= 85), gy, np.nan)
-        ax.plot(gx, gy, linestyle="--", linewidth=0.9, color="#b0b0b0", alpha=0.7)
-        idx = np.nanargmin(np.abs(gx - 78.0))
+        ax.plot(gx, gy, linestyle="--", linewidth=0.9, color="#b0b0b0", alpha=0.65, zorder=1)
+        idx = np.nanargmin(np.abs(gx - 84.0))
         if np.isfinite(gy[idx]):
-            ax.text(78.5, gy[idx], f"HM={hm_pct}%", fontsize=7.5, color="#777777", va="center")
+            ax.text(84.4, gy[idx], f"HM={hm_pct}%", fontsize=7.5, color="#777777", va="center")
+
+    # Non-overlapping label coordinates (data coords: x, y, ha, va) with leader lines
+    label_layout = {
+        "Z0": (3.2, 27.0, "left", "bottom"),
+        "B1": (41.0, 58.8, "center", "bottom"),
+        "B4": (52.5, 63.6, "right", "center"),
+        "M1_hard": (58.8, 66.2, "center", "bottom"),
+        "M1": (66.6, 68.8, "center", "bottom"),
+        "B3_2ep": (75.2, 66.2, "left", "center"),
+        "Oracle_B5_B4": (76.2, 59.4, "left", "center"),
+        "Oracle_B2_B1": (76.2, 53.6, "left", "center"),
+        "B5": (76.2, 47.6, "left", "center"),
+        "B2": (72.5, 39.2, "left", "center"),
+        "B3": (57.2, 49.0, "right", "center"),
+        "B6": (57.8, 44.3, "right", "center"),
+        "B6_soft": (61.2, 39.6, "right", "center"),
+    }
 
     pts = []
     for r in main_results:
+        exp = r["exp"]
         xv = 100.0 * r["docvqa_anls"]["mean"]
         xhw = 100.0 * _primary_half_width(r["docvqa_anls"])
         yv = 100.0 * r["textvqa_vqa_accuracy"]["mean"]
         yhw = 100.0 * _primary_half_width(r["textvqa_vqa_accuracy"])
-        col = EXP_COLORS.get(r["exp"], "#333333")
-        is_oracle = bool(r.get("is_oracle") or r["exp"].startswith("Oracle"))
+        col = EXP_COLORS.get(exp, "#333333")
+        is_oracle = bool(r.get("is_oracle") or exp.startswith("Oracle"))
         marker = "*" if is_oracle else "o"
-        msize = 12.0 if is_oracle else 8.2
-        ax.errorbar(xv, yv, xerr=xhw, yerr=yhw, fmt=marker, markersize=msize, capsize=3, color=col, elinewidth=1.3, label=f"{r['label']} (HM={100*r['harmonic_mean']:.2f}%)")
-        offset = (-6, -12) if is_oracle else (6, 5)
-        ax.annotate(r["label"], (xv, yv), xytext=offset, textcoords="offset points", fontsize=8.8, fontweight="bold", color=col)
+        msize = 12.0 if is_oracle else 7.8
+        z_pt = 5 if is_oracle else 4
+        ax.errorbar(
+            xv,
+            yv,
+            xerr=xhw,
+            yerr=yhw,
+            fmt=marker,
+            markersize=msize,
+            capsize=3,
+            color=col,
+            markeredgecolor="white",
+            markeredgewidth=0.6,
+            elinewidth=1.2,
+            alpha=0.95,
+            zorder=z_pt,
+            label=f"{r['label']} (HM={100*r['harmonic_mean']:.2f}%)",
+        )
+
+        tx, ty, ha, va = label_layout.get(exp, (xv + 2.0, yv + 2.0, "left", "center"))
+        ax.annotate(
+            r["label"],
+            xy=(xv, yv),
+            xytext=(tx, ty),
+            textcoords="data",
+            ha=ha,
+            va=va,
+            fontsize=8.4,
+            fontweight="bold",
+            color=col,
+            bbox=dict(boxstyle="round,pad=0.18", facecolor="white", edgecolor=col, alpha=0.9, linewidth=0.7),
+            arrowprops=dict(arrowstyle="-", color="#666666", linewidth=0.85, shrinkA=2, shrinkB=4),
+            zorder=6,
+        )
         if not is_oracle:
             pts.append((xv, yv))
 
@@ -138,15 +186,15 @@ def plot_pareto_tradeoff(main_results: List[Dict[str, Any]], out_path: Path, mod
     ]
     pareto.sort(key=lambda t: t[0])
     if len(pareto) >= 2:
-        ax.plot([p[0] for p in pareto], [p[1] for p in pareto], linestyle="-", linewidth=1.6, color="#222222", alpha=0.75, label="Achievable Pareto Frontier")
+        ax.plot([p[0] for p in pareto], [p[1] for p in pareto], linestyle="-", linewidth=1.6, color="#222222", alpha=0.75, zorder=3, label="Achievable Pareto Frontier")
 
-    ax.set_xlim(-2, 85)
-    ax.set_ylim(0, 75)
+    ax.set_xlim(-2, 91)
+    ax.set_ylim(0, 76)
     ax.set_xlabel("DocVQA ANLS (%)", fontsize=10.5)
     ax.set_ylabel("TextVQA VQA-Accuracy (%)", fontsize=10.5)
     ax.set_title(f"Domain Trade-off, Oracle Ceilings & Pareto Frontier ({model}, split={eval_split})", fontsize=11.5, fontweight="bold")
     ax.grid(True, alpha=0.22)
-    ax.legend(loc="lower left", fontsize=7.6, frameon=True, ncol=2)
+    ax.legend(loc="lower left", fontsize=7.5, frameon=True, ncol=2)
     plt.tight_layout()
     plt.savefig(out_path, dpi=300)
     plt.close(fig)
